@@ -240,30 +240,54 @@ namespace UniGetUI.Core.Tools
             bool RunAsAdmin = false
         )
         {
-            try
+            if (string.IsNullOrWhiteSpace(path))
+                throw new ArgumentException("A batch file path is required.", nameof(path));
+
+            if (OperatingSystem.IsWindows())
             {
-                using Process p = new();
-                if (OperatingSystem.IsWindows())
+                // Never interpolate the path into a cmd.exe command line: launch the
+                // batch file directly via its shell association so metacharacters in
+                // the path cannot be interpreted by a shell.
+                string fullPath = Path.GetFullPath(path);
+                string extension = Path.GetExtension(fullPath);
+                if (!extension.Equals(".bat", StringComparison.OrdinalIgnoreCase)
+                    && !extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException(
+                        "Only .bat and .cmd files can be launched.",
+                        nameof(path)
+                    );
+                if (!File.Exists(fullPath))
+                    throw new FileNotFoundException("The batch file does not exist.", fullPath);
+
+                try
                 {
-                    p.StartInfo.FileName = "cmd.exe";
-                    p.StartInfo.Arguments = "/C start \"" + WindowTitle + "\" \"" + path + "\"";
+                    using Process p = new();
+                    p.StartInfo.FileName = fullPath;
                     p.StartInfo.UseShellExecute = true;
-                    p.StartInfo.Verb = RunAsAdmin ? "runas" : "";
+                    p.StartInfo.Verb = RunAsAdmin ? "runas" : string.Empty;
+                    p.Start();
                 }
-                else
+                catch (Exception ex)
                 {
+                    Logger.Error(ex);
+                }
+            }
+            else
+            {
+                try
+                {
+                    using Process p = new();
                     p.StartInfo.FileName = "/bin/sh";
                     p.StartInfo.ArgumentList.Add(path);
                     p.StartInfo.UseShellExecute = false;
+                    p.StartInfo.CreateNoWindow = true;
+                    p.Start();
+                    await p.WaitForExitAsync();
                 }
-
-                p.StartInfo.CreateNoWindow = true;
-                p.Start();
-                await p.WaitForExitAsync();
-            }
-            catch (Exception ex)
-            {
-                Logger.Error(ex);
+                catch (Exception ex)
+                {
+                    Logger.Error(ex);
+                }
             }
         }
 
@@ -615,24 +639,25 @@ namespace UniGetUI.Core.Tools
                 // sudo: -v validates/extends the cached timestamp.
                 // Prepend -A only when the SUDO_ASKPASS helper is configured.
                 // gsudo / UniGetUI Elevator.exe: use the gsudo cache protocol.
-                string cacheArgs = elevatorName == "sudo"
-                    ? (CoreData.ElevatorArgs.Contains("-A") ? "-Av" : "-v")
-                    : "cache on --pid " + Environment.ProcessId + " -d 1";
-
-                using Process p = new()
+                using Process p = new();
+                p.StartInfo.FileName = CoreData.ElevatorPath;
+                if (elevatorName == "sudo")
+                    p.StartInfo.ArgumentList.Add(CoreData.ElevatorArgs.Contains("-A") ? "-Av" : "-v");
+                else
                 {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = CoreData.ElevatorPath,
-                        Arguments = cacheArgs,
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        RedirectStandardInput = true,
-                        CreateNoWindow = true,
-                        StandardOutputEncoding = Encoding.UTF8,
-                    },
-                };
+                    p.StartInfo.ArgumentList.Add("cache");
+                    p.StartInfo.ArgumentList.Add("on");
+                    p.StartInfo.ArgumentList.Add("--pid");
+                    p.StartInfo.ArgumentList.Add(Environment.ProcessId.ToString());
+                    p.StartInfo.ArgumentList.Add("-d");
+                    p.StartInfo.ArgumentList.Add("1");
+                }
+                p.StartInfo.UseShellExecute = false;
+                p.StartInfo.RedirectStandardOutput = true;
+                p.StartInfo.RedirectStandardError = true;
+                p.StartInfo.RedirectStandardInput = true;
+                p.StartInfo.CreateNoWindow = true;
+                p.StartInfo.StandardOutputEncoding = Encoding.UTF8;
                 p.Start();
                 await p.WaitForExitAsync();
                 _isCaching = false;
@@ -671,24 +696,23 @@ namespace UniGetUI.Core.Tools
 
             // sudo: -K removes all cached timestamps.
             // gsudo / UniGetUI Elevator.exe: use the gsudo cache protocol.
-            string resetArgs = elevatorName == "sudo"
-                ? "-K"
-                : "cache off --pid " + Environment.ProcessId;
-
-            using Process p = new()
+            using Process p = new();
+            p.StartInfo.FileName = CoreData.ElevatorPath;
+            if (elevatorName == "sudo")
+                p.StartInfo.ArgumentList.Add("-K");
+            else
             {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = CoreData.ElevatorPath,
-                    Arguments = resetArgs,
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    RedirectStandardInput = true,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = Encoding.UTF8,
-                },
-            };
+                p.StartInfo.ArgumentList.Add("cache");
+                p.StartInfo.ArgumentList.Add("off");
+                p.StartInfo.ArgumentList.Add("--pid");
+                p.StartInfo.ArgumentList.Add(Environment.ProcessId.ToString());
+            }
+            p.StartInfo.UseShellExecute = false;
+            p.StartInfo.RedirectStandardOutput = true;
+            p.StartInfo.RedirectStandardError = true;
+            p.StartInfo.RedirectStandardInput = true;
+            p.StartInfo.CreateNoWindow = true;
+            p.StartInfo.StandardOutputEncoding = Encoding.UTF8;
             p.Start();
             await p.WaitForExitAsync();
         }
@@ -915,7 +939,7 @@ namespace UniGetUI.Core.Tools
                     StartInfo = new()
                     {
                         FileName = "explorer.exe",
-                        Arguments = $"/select, \"{path}\"",
+                        Arguments = "/select, \"" + path.Replace("\"", "") + "\"",
                         UseShellExecute = true,
                         CreateNoWindow = true,
                     },

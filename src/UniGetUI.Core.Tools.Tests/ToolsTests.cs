@@ -70,6 +70,33 @@ namespace UniGetUI.Core.Tools.Tests
         }
 
         [Fact]
+        public async Task LaunchBatchFileRejectsNonBatchFiles()
+        {
+            if (!OperatingSystem.IsWindows())
+                return; // .bat/.cmd validation only applies on Windows
+
+            string path = Path.GetTempFileName();
+            try
+            {
+                await Assert.ThrowsAsync<ArgumentException>(() => CoreTools.LaunchBatchFile(path));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public async Task LaunchBatchFileRejectsMissingBatchFiles()
+        {
+            if (!OperatingSystem.IsWindows())
+                return; // .bat/.cmd validation only applies on Windows
+
+            string path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.cmd");
+            await Assert.ThrowsAsync<FileNotFoundException>(() => CoreTools.LaunchBatchFile(path));
+        }
+
+        [Fact]
         public void TestWhichFunctionForDirectPath()
         {
             string tempDirectory = CreateTemporaryDirectory();
