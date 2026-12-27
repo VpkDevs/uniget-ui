@@ -5,19 +5,23 @@ using UniGetUI.Core.Data;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.SecureSettings;
 using UniGetUI.Core.SettingsEngine;
-using Windows.System;
 using UniGetUI.Interface;
+using Windows.System;
 
 namespace UniGetUI.Services
 {
     public class GitHubAuthService
     {
+        private const string MissingClientId = "CLIENT_ID_UNSET";
+        private const string MissingClientSecret = "CLIENT_SECRET_UNSET";
+        private static readonly TimeSpan LoginTimeout = TimeSpan.FromMinutes(2);
         private readonly string GitHubClientId = Secrets.GetGitHubClientId();
         private readonly string GitHubClientSecret = Secrets.GetGitHubClientSecret();
         private const string RedirectUri = "http://127.0.0.1:58642/";
         private readonly GitHubClient _client;
 
         public static event EventHandler<EventArgs>? AuthStatusChanged;
+
         public GitHubAuthService()
         {
             _client = new GitHubClient(new ProductHeaderValue("UniGetUI", CoreData.VersionName));
@@ -28,27 +32,39 @@ namespace UniGetUI.Services
             var token = SecureGHTokenManager.GetToken();
             if (string.IsNullOrEmpty(token))
             {
-                Logger.Error("GitHub access token is not available. Cannot perform Gist operation.");
+                Logger.Error(
+                    "GitHub access token is not available. Cannot perform Gist operation."
+                );
                 return null;
             }
 
             return new GitHubClient(new ProductHeaderValue("UniGetUI", CoreData.VersionName))
             {
-                Credentials = new Credentials(token)
+                Credentials = new Credentials(token),
             };
         }
 
         private GHAuthApiRunner? loginBackend;
+
         public async Task<bool> SignInAsync()
         {
             try
             {
+                if (!HasConfiguredOAuthClient())
+                {
+                    Logger.Error(
+                        "GitHub sign-in is not configured for this build. Missing OAuth client ID or client secret."
+                    );
+                    AuthStatusChanged?.Invoke(this, EventArgs.Empty);
+                    return false;
+                }
+
                 Logger.Info("Initiating GitHub sign-in process using loopback redirect...");
 
                 var request = new OauthLoginRequest(GitHubClientId)
                 {
                     Scopes = { "read:user", "gist" },
-                    RedirectUri = new Uri(RedirectUri)
+                    RedirectUri = new Uri(RedirectUri),
                 };
 
                 var oauthLoginUrl = _client.Oauth.GetGitHubLoginUrl(request);
@@ -70,14 +86,25 @@ namespace UniGetUI.Services
                 loginBackend = new GHAuthApiRunner();
                 loginBackend.OnLogin += BackgroundApiOnOnLogin;
                 await loginBackend.Start();
-                await Launcher.LaunchUriAsync(oauthLoginUrl);
 
-                while (codeFromAPI is null) await Task.Delay(100);
+                bool launchSucceeded = await Launcher.LaunchUriAsync(oauthLoginUrl);
+                if (!launchSucceeded)
+                {
+                    Logger.Error("Failed to launch the browser for GitHub sign-in.");
+                    AuthStatusChanged?.Invoke(this, EventArgs.Empty);
+                    return false;
+                }
 
-                loginBackend.OnLogin -= BackgroundApiOnOnLogin;
-                await loginBackend.Stop();
-                loginBackend.Dispose();
-                loginBackend = null;
+                DateTime timeoutAt = DateTime.UtcNow.Add(LoginTimeout);
+                while (codeFromAPI is null && DateTime.UtcNow < timeoutAt)
+                    await Task.Delay(100);
+
+                if (string.IsNullOrEmpty(codeFromAPI))
+                {
+                    Logger.Error("GitHub sign-in timed out before the loopback callback was received.");
+                    AuthStatusChanged?.Invoke(this, EventArgs.Empty);
+                    return false;
+                }
 
                 return await _completeSignInAsync(codeFromAPI);
             }
@@ -89,12 +116,45 @@ namespace UniGetUI.Services
                 AuthStatusChanged?.Invoke(this, EventArgs.Empty);
                 return false;
             }
+            finally
+            {
+                if (loginBackend is not null)
+                {
+                    try
+                    {
+                        loginBackend.OnLogin -= BackgroundApiOnOnLogin;
+                        await loginBackend.Stop();
+                        loginBackend.Dispose();
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn(ex);
+                    }
+                    finally
+                    {
+                        loginBackend = null;
+                    }
+                }
+            }
         }
 
         private string? codeFromAPI;
+
         private void BackgroundApiOnOnLogin(object? sender, string c)
         {
             codeFromAPI = c;
+        }
+
+        private bool HasConfiguredOAuthClient()
+        {
+            return !string.IsNullOrWhiteSpace(GitHubClientId)
+                && !string.IsNullOrWhiteSpace(GitHubClientSecret)
+                && !string.Equals(GitHubClientId, MissingClientId, StringComparison.Ordinal)
+                && !string.Equals(
+                    GitHubClientSecret,
+                    MissingClientSecret,
+                    StringComparison.Ordinal
+                );
         }
 
         private async Task<bool> _completeSignInAsync(string code)
@@ -103,7 +163,7 @@ namespace UniGetUI.Services
             {
                 var tokenRequest = new OauthTokenRequest(GitHubClientId, GitHubClientSecret, code)
                 {
-                    RedirectUri = new Uri(RedirectUri) // The same redirect_uri must be sent
+                    RedirectUri = new Uri(RedirectUri), // The same redirect_uri must be sent
                 };
                 var token = await _client.Oauth.CreateAccessToken(tokenRequest);
 
@@ -119,7 +179,7 @@ namespace UniGetUI.Services
 
                 var userClient = new GitHubClient(new ProductHeaderValue("UniGetUI"))
                 {
-                    Credentials = new Credentials(token.AccessToken)
+                    Credentials = new Credentials(token.AccessToken),
                 };
 
                 var user = await userClient.User.Current();

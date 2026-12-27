@@ -19,10 +19,26 @@ namespace UniGetUI.PackageEngine.Classes.Manager
         public ManagerProperties Properties { get; }
         public ManagerCapabilities Capabilities { get; }
         public ManagerStatus Status { get; }
-        public string Name { get => Properties.Name; }
-        public string DisplayName { get => Properties.DisplayName ?? Properties.Name; }
-        public IManagerSource DefaultSource { get => Properties.DefaultSource; }
-        public bool ManagerReady { get => true; }
+        public string Id
+        {
+            get => string.IsNullOrWhiteSpace(Properties.Id) ? Properties.Name : Properties.Id;
+        }
+        public string Name
+        {
+            get => Properties.Name;
+        }
+        public string DisplayName
+        {
+            get => Properties.DisplayName ?? Properties.Name;
+        }
+        public IManagerSource DefaultSource
+        {
+            get => Properties.DefaultSource;
+        }
+        public bool ManagerReady
+        {
+            get => true;
+        }
         public IManagerLogger TaskLogger { get; }
         public IMultiSourceHelper SourcesHelper { get; }
         public IPackageDetailsHelper DetailsHelper { get; }
@@ -39,6 +55,7 @@ namespace UniGetUI.PackageEngine.Classes.Manager
             Properties = new ManagerProperties
             {
                 IsDummy = true,
+                Id = "unknown",
                 Name = CoreTools.Translate("Unknown"),
                 Description = "Unset",
                 IconId = IconType.Help,
@@ -56,49 +73,88 @@ namespace UniGetUI.PackageEngine.Classes.Manager
                 ExecutablePath = "C:/file.exe",
                 ExecutableCallArgs = "Unset",
                 Found = false,
-                Version = "0"
+                Version = "0",
             };
             Dependencies = [];
         }
-        public IReadOnlyList<IPackage> FindPackages(string query) => throw new NotImplementedException();
+
+        public IReadOnlyList<IPackage> FindPackages(string query) =>
+            throw new NotImplementedException();
+
         public IReadOnlyList<IPackage> GetAvailableUpdates() => throw new NotImplementedException();
-        public IReadOnlyList<IPackage> GetInstalledPackages() => throw new NotImplementedException();
+
+        public IReadOnlyList<IPackage> GetInstalledPackages() =>
+            throw new NotImplementedException();
+
         public void Initialize() => throw new NotImplementedException();
+
         public bool IsEnabled() => throw new NotImplementedException();
+
         public bool IsReady() => throw new NotImplementedException();
+
         public void RefreshPackageIndexes() => throw new NotImplementedException();
+
         public void AttemptFastRepair() => throw new NotImplementedException();
-        public IReadOnlyList<string> FindCandidateExecutableFiles() => throw new NotImplementedException();
+
+        public IReadOnlyList<string> FindCandidateExecutableFiles() =>
+            throw new NotImplementedException();
+
         public Tuple<bool, string> GetExecutableFile() => throw new NotImplementedException();
     }
 
-    internal class NullSourceHelper : IMultiSourceHelper
+    internal sealed class NullSourceHelper : IMultiSourceHelper
     {
         public ISourceFactory Factory => throw new NotImplementedException();
-        public string[] GetAddSourceParameters(IManagerSource source) => throw new NotImplementedException();
-        public string[] GetRemoveSourceParameters(IManagerSource source) => throw new NotImplementedException();
-        public OperationVeredict GetAddOperationVeredict(IManagerSource source, int ReturnCode, string[] Output) => throw new NotImplementedException();
-        public OperationVeredict GetRemoveOperationVeredict(IManagerSource source, int ReturnCode, string[] Output) => throw new NotImplementedException();
-        public IReadOnlyList<IManagerSource> GetSources() => throw new NotImplementedException();
 
+        public string[] GetAddSourceParameters(IManagerSource source) =>
+            throw new NotImplementedException();
+
+        public string[] GetRemoveSourceParameters(IManagerSource source) =>
+            throw new NotImplementedException();
+
+        public OperationVeredict GetAddOperationVeredict(
+            IManagerSource source,
+            int ReturnCode,
+            string[] Output
+        ) => throw new NotImplementedException();
+
+        public OperationVeredict GetRemoveOperationVeredict(
+            IManagerSource source,
+            int ReturnCode,
+            string[] Output
+        ) => throw new NotImplementedException();
+
+        public IReadOnlyList<IManagerSource> GetSources() => throw new NotImplementedException();
     }
 
     internal sealed class NullPkgDetailsHelper : IPackageDetailsHelper
     {
         public void GetDetails(IPackageDetails details) => throw new NotImplementedException();
-        public IReadOnlyList<string> GetVersions(IPackage package) => throw new NotImplementedException();
+
+        public IReadOnlyList<string> GetVersions(IPackage package) =>
+            throw new NotImplementedException();
+
         public CacheableIcon? GetIcon(IPackage package) => throw new NotImplementedException();
-        public IReadOnlyList<Uri> GetScreenshots(IPackage package) => throw new NotImplementedException();
+
+        public IReadOnlyList<Uri> GetScreenshots(IPackage package) =>
+            throw new NotImplementedException();
+
         public string? GetInstallLocation(IPackage package) => throw new NotImplementedException();
     }
 
     internal sealed class NullPkgOperationHelper : IPackageOperationHelper
     {
-        public IReadOnlyList<string> GetParameters(IPackage package, InstallOptions options,
-            OperationType operation)
-            => throw new NotImplementedException();
+        public IReadOnlyList<string> GetParameters(
+            IPackage package,
+            InstallOptions options,
+            OperationType operation
+        ) => throw new NotImplementedException();
 
-        public OperationVeredict GetResult(IPackage package, OperationType operation, IReadOnlyList<string> processOutput, int returnCode)
-            => throw new NotImplementedException();
+        public OperationVeredict GetResult(
+            IPackage package,
+            OperationType operation,
+            IReadOnlyList<string> processOutput,
+            int returnCode
+        ) => throw new NotImplementedException();
     }
 }

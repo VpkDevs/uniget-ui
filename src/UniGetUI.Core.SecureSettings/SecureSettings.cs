@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.Tools;
@@ -6,6 +7,8 @@ namespace UniGetUI.Core.SettingsEngine.SecureSettings;
 
 public static class SecureSettings
 {
+    public static string? TEST_SecureSettingsRootOverride { private get; set; }
+
     // Various predefined secure settings keys
     public enum K
     {
@@ -15,7 +18,7 @@ public static class SecureSettings
         AllowImportPrePostOpCommands,
         ForceUserGSudo,
         AllowCustomManagerPaths,
-        Unset
+        Unset,
     };
 
     public static string ResolveKey(K key)
@@ -30,12 +33,13 @@ public static class SecureSettings
             K.AllowCustomManagerPaths => "AllowCustomManagerPaths",
 
             K.Unset => throw new InvalidDataException("SecureSettings key was unset!"),
-            _ => throw new KeyNotFoundException($"The SecureSettings key {key} was not found on the ResolveKey map")
+            _ => throw new KeyNotFoundException(
+                $"The SecureSettings key {key} was not found on the ResolveKey map"
+            ),
         };
     }
 
-
-    private static readonly Dictionary<string, bool> _cache = new();
+    private static readonly ConcurrentDictionary<string, bool> _cache = new();
 
     public static class Args
     {
@@ -45,35 +49,48 @@ public static class SecureSettings
 
     public static bool Get(K key)
     {
-        string purifiedSetting = CoreTools.MakeValidFileName(ResolveKey(key));
-        if (_cache.TryGetValue(purifiedSetting, out var value))
+        return GetForUser(Environment.UserName, key);
+    }
+
+    public static bool GetForUser(string username, K key)
+    {
+        return GetForUser(username, ResolveKey(key));
+    }
+
+    public static bool GetForUser(string username, string setting)
+    {
+        string purifiedSetting = CoreTools.MakeValidFileName(setting);
+        string purifiedUser = CoreTools.MakeValidFileName(username);
+        string cacheKey = $"{purifiedUser}|{purifiedSetting}";
+        if (_cache.TryGetValue(cacheKey, out var value))
         {
             return value;
         }
 
-        string purifiedUser = CoreTools.MakeValidFileName(Environment.UserName);
-
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        var settingsLocation = Path.Join(appData, "UniGetUI\\SecureSettings", purifiedUser);
+        var settingsLocation = Path.Join(GetSecureSettingsRoot(), purifiedUser);
         var settingFile = Path.Join(settingsLocation, purifiedSetting);
 
         if (!Directory.Exists(settingsLocation))
         {
-            _cache[purifiedSetting] = false;
+            _cache[cacheKey] = false;
             return false;
         }
 
         bool exists = File.Exists(settingFile);
-        _cache[purifiedSetting] = exists;
+        _cache[cacheKey] = exists;
         return exists;
     }
 
     public static async Task<bool> TrySet(K key, bool enabled)
     {
         string purifiedSetting = CoreTools.MakeValidFileName(ResolveKey(key));
-        _cache.Remove(purifiedSetting);
-
         string purifiedUser = CoreTools.MakeValidFileName(Environment.UserName);
+        _cache.TryRemove($"{purifiedUser}|{purifiedSetting}", out _);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return ApplyForUser(purifiedUser, purifiedSetting, enabled) is 0;
+        }
 
         using Process p = new Process();
         p.StartInfo = new()
@@ -84,10 +101,10 @@ public static class SecureSettings
             Verb = "runas",
             ArgumentList =
             {
-                enabled? Args.ENABLE_FOR_USER: Args.DISABLE_FOR_USER,
+                enabled ? Args.ENABLE_FOR_USER : Args.DISABLE_FOR_USER,
                 purifiedUser,
-                purifiedSetting
-            }
+                purifiedSetting,
+            },
         };
 
         p.Start();
@@ -100,12 +117,10 @@ public static class SecureSettings
         try
         {
             string purifiedSetting = CoreTools.MakeValidFileName(setting);
-            _cache.Remove(purifiedSetting);
-
             string purifiedUser = CoreTools.MakeValidFileName(username);
+            _cache.TryRemove($"{purifiedUser}|{purifiedSetting}", out _);
 
-            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            var settingsLocation = Path.Join(appData, "UniGetUI\\SecureSettings", purifiedUser);
+            var settingsLocation = Path.Join(GetSecureSettingsRoot(), purifiedUser);
             var settingFile = Path.Join(settingsLocation, purifiedSetting);
 
             if (!Directory.Exists(settingsLocation))
@@ -133,4 +148,24 @@ public static class SecureSettings
             return -1;
         }
     }
+
+    private static string GetSecureSettingsRoot()
+    {
+        if (TEST_SecureSettingsRootOverride is not null)
+        {
+            return TEST_SecureSettingsRootOverride;
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            return Path.Join(
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "UniGetUI",
+                "SecureSettings"
+            );
+        }
+
+        return Path.Join(CoreData.UniGetUIDataDirectory, "SecureSettings");
+    }
+
 }

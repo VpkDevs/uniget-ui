@@ -1,25 +1,28 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
-using Windows.ApplicationModel.Activation;
 using CommunityToolkit.WinUI.Helpers;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.Windows.AppLifecycle;
+using Microsoft.Windows.AppNotifications;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.IconEngine;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
+using UniGetUI.Core.SettingsEngine.SecureSettings;
 using UniGetUI.Core.Tools;
 using UniGetUI.Interface;
+using UniGetUI.Interface.Telemetry;
 using UniGetUI.PackageEngine;
 using UniGetUI.PackageEngine.Classes.Manager.Classes;
-using Microsoft.Windows.AppLifecycle;
-using Microsoft.Windows.AppNotifications;
-using UniGetUI.Core.SettingsEngine.SecureSettings;
-using UniGetUI.Interface.Telemetry;
+using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
-using LaunchActivatedEventArgs = Microsoft.UI.Xaml.LaunchActivatedEventArgs;
+using UniGetUI.PackageOperations;
 using UniGetUI.Pages.DialogPages;
+using UniGetUI.Services;
+using Windows.ApplicationModel.Activation;
+using LaunchActivatedEventArgs = Microsoft.UI.Xaml.LaunchActivatedEventArgs;
 
 namespace UniGetUI
 {
@@ -33,30 +36,46 @@ namespace UniGetUI
             public static int ErrorsOccurred
             {
                 get => _errors_occurred;
-                set { _errors_occurred = value; Instance?.MainWindow?.UpdateSystemTrayStatus(); }
+                set
+                {
+                    _errors_occurred = value;
+                    Instance?.MainWindow?.UpdateSystemTrayStatus();
+                }
             }
 
             private static bool _restart_required;
             public static bool RestartRequired
             {
                 get => _restart_required;
-                set { _restart_required = value; Instance?.MainWindow?.UpdateSystemTrayStatus(); }
+                set
+                {
+                    _restart_required = value;
+                    Instance?.MainWindow?.UpdateSystemTrayStatus();
+                }
             }
 
             private static int _available_updates;
             public static int AvailableUpdates
             {
                 get => _available_updates;
-                set { _available_updates = value; Instance?.MainWindow?.UpdateSystemTrayStatus(); }
+                set
+                {
+                    _available_updates = value;
+                    Instance?.MainWindow?.UpdateSystemTrayStatus();
+                }
             }
         }
 
         public bool RaiseExceptionAsFatal = true;
+        private int _isQuitting;
 
         public MainWindow MainWindow = null!;
         public ThemeListener ThemeListener = null!;
 
-        private readonly BackgroundApiRunner BackgroundApi = new();
+        private readonly IpcServer IpcApi = new()
+        {
+            SessionKind = IpcTransportOptions.GuiSessionKind,
+        };
         public static MainApp Instance = null!;
 
         public MainApp()
@@ -93,13 +112,15 @@ namespace UniGetUI
             ThemeListener = new ThemeListener();
         }
 
-        private static async Task LoadGSudo()
+        internal static async Task LoadGSudoAsync()
         {
             try
             {
                 if (Settings.Get(Settings.K.ProhibitElevation))
                 {
-                    Logger.Warn("UniGetUI Elevator has been disabled since elevation is prohibited!");
+                    Logger.Warn(
+                        "UniGetUI Elevator has been disabled since elevation is prohibited!"
+                    );
                 }
 
                 if (SecureSettings.Get(SecureSettings.K.ForceUserGSudo))
@@ -108,19 +129,25 @@ namespace UniGetUI
                     if (res.Item1)
                     {
                         CoreData.ElevatorPath = res.Item2;
-                        Logger.Warn($"Using user GSudo (forced by user) at {CoreData.ElevatorPath}");
+                        Logger.Warn(
+                            $"Using user GSudo (forced by user) at {CoreData.ElevatorPath}"
+                        );
                         return;
                     }
                 }
 
 #if DEBUG
-                Logger.Warn($"Using bundled GSudo at {CoreData.ElevatorPath} since UniGetUI Elevator is not available!");
+                Logger.Warn(
+                    $"Using bundled GSudo at {CoreData.ElevatorPath} since UniGetUI Elevator is not available!"
+                );
                 CoreData.ElevatorPath = (await CoreTools.WhichAsync("gsudo.exe")).Item2;
 #else
-                string elevatorKind = Settings.Get(Settings.K.UseLegacyElevator)
-                    ? "UniGetUI Elevator (Legacy).exe"
-                    : "UniGetUI Elevator.exe";
-                CoreData.ElevatorPath = Path.Join(CoreData.UniGetUIExecutableDirectory, "Assets", "Utilities", elevatorKind);
+                CoreData.ElevatorPath = Path.Join(
+                    CoreData.UniGetUIExecutableDirectory,
+                    "Assets",
+                    "Utilities",
+                    "UniGetUI Elevator.exe"
+                );
                 Logger.Debug($"Using built-in UniGetUI Elevator at {CoreData.ElevatorPath}");
 #endif
             }
@@ -137,7 +164,8 @@ namespace UniGetUI
             {
                 UnhandledException += (_, e) =>
                 {
-                    if (Debugger.IsAttached) Debugger.Break();
+                    if (Debugger.IsAttached)
+                        Debugger.Break();
                     string message = $"Unhandled Exception raised: {e.Message}";
                     string stackTrace = $"Stack Trace: \n{e.Exception.StackTrace}";
                     Logger.Error(" -");
@@ -148,18 +176,24 @@ namespace UniGetUI
                     Logger.Error("  ⚠️⚠️⚠️  END OF UNHANDLED ERROR TRACE  ⚠️⚠️⚠️");
                     Logger.Error(" -");
                     Logger.Error(" -");
-                    if (Environment.GetCommandLineArgs().Contains("--report-all-errors") || RaiseExceptionAsFatal || MainWindow is null)
+                    if (
+                        Environment.GetCommandLineArgs().Contains("--report-all-errors")
+                        || RaiseExceptionAsFatal
+                        || MainWindow is null
+                    )
                     {
                         CrashHandler.ReportFatalException(e.Exception);
                     }
                     else
                     {
                         MainWindow.ErrorBanner.Title = CoreTools.Translate("Something went wrong");
-                        MainWindow.ErrorBanner.Message =
-                            CoreTools.Translate("An interal error occurred. Please view the log for further details.");
+                        MainWindow.ErrorBanner.Message = CoreTools.Translate(
+                            "An interal error occurred. Please view the log for further details."
+                        );
                         MainWindow.ErrorBanner.IsOpen = true;
-                        Button button = new() { Content = CoreTools.Translate("WingetUI Log"), };
-                        button.Click += (sender, args) => MainWindow.NavigationPage.UniGetUILogs_Click(sender, args);
+                        Button button = new() { Content = CoreTools.Translate("UniGetUI Log") };
+                        button.Click += (sender, args) =>
+                            MainWindow.NavigationPage.UniGetUILogs_Click(sender, args);
                         MainWindow.ErrorBanner.ActionButton = button;
                         DialogHelper.HideAllLoadingDialogs();
                         e.Handled = true;
@@ -168,7 +202,8 @@ namespace UniGetUI
             }
             catch (Exception ex)
             {
-                if(Debugger.IsAttached) Debugger.Break();
+                if (Debugger.IsAttached)
+                    Debugger.Break();
                 Logger.Error(ex);
             }
 
@@ -176,7 +211,9 @@ namespace UniGetUI
             {
                 TaskScheduler.UnobservedTaskException += (sender, args) =>
                 {
-                    Logger.Error($"An unhandled exception occurred in a Task (sender: {sender?.GetType().ToString() ?? "null"})");
+                    Logger.Error(
+                        $"An unhandled exception occurred in a Task (sender: {sender?.GetType().ToString() ?? "null"})"
+                    );
                     Exception? e = args.Exception.InnerException;
                     Logger.Error(args.Exception);
                     while (e is not null)
@@ -186,7 +223,8 @@ namespace UniGetUI
                         e = e.InnerException;
                     }
 
-                    if (Debugger.IsAttached) Debugger.Break();
+                    if (Debugger.IsAttached)
+                        Debugger.Break();
 
                     Dispatcher.TryEnqueue(() =>
                     {
@@ -194,14 +232,18 @@ namespace UniGetUI
                             return; // MainWindow could have not been loaded yet
                         try
                         {
-                            MainWindow.ErrorBanner.Title = CoreTools.Translate("Something went wrong");
+                            MainWindow.ErrorBanner.Title = CoreTools.Translate(
+                                "Something went wrong"
+                            );
                             MainWindow.ErrorBanner.Message = CoreTools.Translate(
-                                    "An interal error occurred. Please view the log for further details.");
+                                "An interal error occurred. Please view the log for further details."
+                            );
                             MainWindow.ErrorBanner.IsOpen = true;
-                            Button button = new() { Content = CoreTools.Translate("WingetUI Log"), };
+                            Button button = new() { Content = CoreTools.Translate("UniGetUI Log") };
                             if (MainWindow.NavigationPage is not null)
-                            {   // MainWindow.NavigationPage could have not been loaded yet
-                                button.Click += (s, a) => MainWindow.NavigationPage.UniGetUILogs_Click(s, a);
+                            { // MainWindow.NavigationPage could have not been loaded yet
+                                button.Click += (s, a) =>
+                                    MainWindow.NavigationPage.UniGetUILogs_Click(s, a);
                             }
                             MainWindow.ErrorBanner.ActionButton = button;
                             DialogHelper.HideAllLoadingDialogs();
@@ -217,7 +259,8 @@ namespace UniGetUI
             }
             catch (Exception ex)
             {
-                if (Debugger.IsAttached) Debugger.Break();
+                if (Debugger.IsAttached)
+                    Debugger.Break();
                 Logger.Error(ex);
             }
         }
@@ -246,20 +289,14 @@ namespace UniGetUI
         /// </summary>
         private void InitializeMainWindow()
         {
-            MainWindow = new MainWindow
-            {
-                BlockLoading = true
-            };
+            MainWindow = new MainWindow { BlockLoading = true };
             MainWindow.Closed += (_, _) => DisposeAndQuit(0);
 
             nint hWnd = MainWindow.GetWindowHandle();
             var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hWnd);
             var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
 
-            if (appWindow is not null)
-            {
-                appWindow.Closing += MainWindow.HandleClosingEvent;
-            }
+            appWindow?.Closing += MainWindow.HandleClosingEvent;
 
             MainWindow.DoEntryTextAnimationAsync();
         }
@@ -301,6 +338,40 @@ namespace UniGetUI
 
                 // Create MainWindow
                 InitializeMainWindow();
+                if (!CoreData.WasDaemon)
+                    MainWindow.Activate();
+
+                // Show crash report from the previous session on top of the loading
+                // screen and wait for the user to dismiss it before continuing.
+                if (File.Exists(CrashHandler.PendingCrashFile))
+                {
+                    try
+                    {
+                        // In daemon mode the DWM/XAML threads are suspended; resume them
+                        // temporarily so the crash window can render, then re-suspend.
+                        bool resumedForCrash = CoreData.WasDaemon;
+                        if (resumedForCrash)
+                        {
+                            DWMThreadHelper.ChangeState_DWM(false);
+                            DWMThreadHelper.ChangeState_XAML(false);
+                        }
+
+                        string report = File.ReadAllText(CrashHandler.PendingCrashFile);
+                        File.Delete(CrashHandler.PendingCrashFile);
+                        var tcs = new TaskCompletionSource();
+                        var crashWindow = new CrashReportWindow(report);
+                        crashWindow.Closed += (_, _) => tcs.TrySetResult();
+                        crashWindow.Activate();
+                        await tcs.Task;
+
+                        if (resumedForCrash)
+                        {
+                            DWMThreadHelper.ChangeState_DWM(true);
+                            DWMThreadHelper.ChangeState_XAML(true);
+                        }
+                    }
+                    catch { /* must not prevent normal startup */ }
+                }
 
                 IEnumerable<Task> iniTasks =
                 [
@@ -308,7 +379,7 @@ namespace UniGetUI
                     Task.Run(SetUpWebViewUserDataFolder),
                     Task.Run(IconDatabase.Instance.LoadFromCacheAsync),
                     Task.Run(RegisterNotificationService),
-                    Task.Run(LoadGSudo),
+                    Task.Run(LoadGSudoAsync),
                     Task.Run(InitializeBackgroundAPI),
                 ];
 
@@ -316,11 +387,17 @@ namespace UniGetUI
                 await Task.WhenAll(iniTasks);
 
                 // Load non-essential components
+                TelemetryHandler.Configure(
+                    Secrets.GetOpenSearchUsername(),
+                    Secrets.GetOpenSearchPassword());
+                AbstractOperation.QueueDrained += (_, _) => _ = TelemetryHandler.FlushPackageEventsAsync();
                 _ = TelemetryHandler.InitializeAsync();
                 _ = IconDatabase.Instance.LoadIconAndScreenshotsDatabaseAsync();
 
                 // Load interface
-                Logger.Info("LoadComponentsAsync finished executing. All managers loaded. Proceeding to interface.");
+                Logger.Info(
+                    "LoadComponentsAsync finished executing. All managers loaded. Proceeding to interface."
+                );
                 MainWindow.SwitchToInterface();
 
                 RaiseExceptionAsFatal = false;
@@ -348,50 +425,179 @@ namespace UniGetUI
 
         private async Task InitializeBackgroundAPI()
         {
-            // Bind the background api to the main interface
+            // Bind the IPC API to the main interface
             try
             {
                 if (Settings.Get(Settings.K.DisableApi))
                     return;
 
-                BackgroundApi.OnOpenWindow += (_, _) =>
-                    MainWindow.DispatcherQueue.TryEnqueue(() => MainWindow.Activate());
+                IpcApi.AppInfoProvider = () => RunOnUiThread(GetAppInfo);
+                IpcApi.ShowAppHandler = () => RunOnUiThread(ShowApp);
+                IpcApi.NavigateAppHandler = request => RunOnUiThread(() => NavigateApp(request));
+                IpcApi.QuitAppHandler = () => RunOnUiThread(QuitApp);
+                IpcApi.ShowPackageHandler = request => RunOnUiThread(() => ShowPackage(request));
 
-                BackgroundApi.OnOpenUpdatesPage += (_, _) => MainWindow.DispatcherQueue.TryEnqueue(() =>
-                {
-                    MainWindow?.NavigationPage?.NavigateTo(PageType.Updates);
-                    MainWindow?.Activate();
-                });
+                IpcApi.OnUpgradeAll += (_, _) =>
+                    MainWindow.DispatcherQueue.TryEnqueue(() =>
+                    {
+                        _ = Operations.UpdateAll();
+                    });
 
-                BackgroundApi.OnShowSharedPackage += (_, package) => MainWindow.DispatcherQueue.TryEnqueue(() =>
-                {
-                    DialogHelper.ShowSharedPackage_ThreadSafe(package.Key, package.Value);
-                });
-
-                BackgroundApi.OnUpgradeAll += (_, _) => MainWindow.DispatcherQueue.TryEnqueue(() =>
-                {
-                    _ = Operations.UpdateAll();
-                });
-
-                BackgroundApi.OnUpgradeAllForManager += (s, managerName) =>
+                IpcApi.OnUpgradeAllForManager += (s, managerName) =>
                     MainWindow.DispatcherQueue.TryEnqueue(() =>
                     {
                         _ = Operations.UpdateAllForManager(managerName);
                     });
 
-                BackgroundApi.OnUpgradePackage += (s, packageId) => MainWindow.DispatcherQueue.TryEnqueue(() =>
-                {
-                    _ = Operations.UpdateForId(packageId);
-                });
-
-                await BackgroundApi.Start();
+                await IpcApi.Start();
             }
             catch (Exception ex)
             {
-                Logger.Error("Could not initialize Background API:");
+                Logger.Error("Could not initialize IPC API:");
                 Logger.Error(ex);
             }
+        }
 
+        private static T RunOnUiThread<T>(Func<T> action)
+        {
+            if (Instance.MainWindow.DispatcherQueue.HasThreadAccess)
+            {
+                return action();
+            }
+
+            var completion = new TaskCompletionSource<T>(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+            if (!Instance.MainWindow.DispatcherQueue.TryEnqueue(() =>
+                {
+                    try
+                    {
+                        completion.SetResult(action());
+                    }
+                    catch (Exception ex)
+                    {
+                        completion.SetException(ex);
+                    }
+                }))
+            {
+                throw new InvalidOperationException("Failed to dispatch the app automation request.");
+            }
+
+            return completion.Task.GetAwaiter().GetResult();
+        }
+
+        private IpcAppInfo GetAppInfo()
+        {
+            return new IpcAppInfo
+            {
+                Headless = false,
+                WindowAvailable = MainWindow is not null,
+                WindowVisible = MainWindow?.IsInterfaceVisible ?? false,
+                CanShowWindow = MainWindow is not null,
+                CanNavigate = MainWindow?.NavigationPage is not null,
+                CanQuit = true,
+                CurrentPage = MainWindow?.NavigationPage is null
+                    ? ""
+                    : IpcAppPages.ToPageName(MainWindow.NavigationPage.CurrentPage.ToString()),
+                SupportedPages = IpcAppPages.SupportedPages,
+            };
+        }
+
+        private IpcCommandResult ShowApp()
+        {
+            MainWindow.ShowFromTray();
+            return IpcCommandResult.Success("show-app");
+        }
+
+        private IpcCommandResult NavigateApp(IpcAppNavigateRequest request)
+        {
+            string page = IpcAppPages.NormalizePageName(request.Page);
+            IPackageManager? manager = ResolveManager(request.ManagerName);
+
+            switch (page)
+            {
+                case "discover":
+                    MainWindow.NavigationPage.NavigateTo(PageType.Discover);
+                    break;
+                case "updates":
+                    MainWindow.NavigationPage.NavigateTo(PageType.Updates);
+                    break;
+                case "installed":
+                    MainWindow.NavigationPage.NavigateTo(PageType.Installed);
+                    break;
+                case "bundles":
+                    MainWindow.NavigationPage.NavigateTo(PageType.Bundles);
+                    break;
+                case "settings":
+                    MainWindow.NavigationPage.NavigateTo(PageType.Settings);
+                    break;
+                case "managers":
+                    MainWindow.NavigationPage.OpenManagerSettings(manager);
+                    break;
+                case "own-log":
+                    MainWindow.NavigationPage.NavigateTo(PageType.OwnLog);
+                    break;
+                case "manager-log":
+                    MainWindow.NavigationPage.OpenManagerLogs(manager);
+                    break;
+                case "operation-history":
+                    MainWindow.NavigationPage.NavigateTo(PageType.OperationHistory);
+                    break;
+                case "help":
+                    MainWindow.NavigationPage.ShowHelp(request.HelpAttachment ?? "");
+                    break;
+                case "release-notes":
+                    _ = DialogHelper.ShowReleaseNotes();
+                    break;
+                case "about":
+                    _ = DialogHelper.ShowAboutUniGetUI();
+                    break;
+                default:
+                    throw new InvalidOperationException(
+                        $"Unsupported app page \"{request.Page}\"."
+                    );
+            }
+
+            MainWindow.ShowFromTray();
+            return IpcCommandResult.Success("navigate-app");
+        }
+
+        private IpcCommandResult ShowPackage(IpcPackageActionRequest request)
+        {
+            IPackage package = IpcPackageApi.ResolvePackage(request);
+            MainWindow.ShowFromTray();
+            _ = DialogHelper.ShowPackageDetails(
+                package,
+                OperationType.Install,
+                TEL_InstallReferral.DIRECT_SEARCH
+            );
+            return IpcCommandResult.Success("show-package");
+        }
+
+        private IpcCommandResult QuitApp()
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(150);
+                RunOnUiThread(() =>
+                {
+                    DisposeAndQuit();
+                    return true;
+                });
+            });
+            return IpcCommandResult.Success("quit-app");
+        }
+
+        private static IPackageManager? ResolveManager(string? managerName)
+        {
+            if (string.IsNullOrWhiteSpace(managerName))
+            {
+                return null;
+            }
+
+            return PEInterface.Managers.FirstOrDefault(manager =>
+                manager.Id.Equals(managerName, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"Unknown manager \"{managerName}\".");
         }
 
         private async Task CheckForMissingDependencies()
@@ -415,25 +621,37 @@ namespace UniGetUI
                     catch (Exception ex)
                     {
                         Logger.Error(
-                            $"An error occurred while checking if dependency {dependency.Name} was installed:");
+                            $"An error occurred while checking if dependency {dependency.Name} was installed:"
+                        );
                         Logger.Error(ex);
                     }
 
                     if (!isInstalled)
                     {
-                        if (Settings.GetDictionaryItem<string, string>(Settings.K.DependencyManagement, dependency.Name) == "skipped")
+                        if (
+                            Settings.GetDictionaryItem<string, string>(
+                                Settings.K.DependencyManagement,
+                                dependency.Name
+                            ) == "skipped"
+                        )
                         {
-                            Logger.Error($"Dependency {dependency.Name} was not found, and the user set it to not be reminded of the missing dependency");
+                            Logger.Error(
+                                $"Dependency {dependency.Name} was not found, and the user set it to not be reminded of the missing dependency"
+                            );
                         }
                         else
                         {
-                            Logger.Warn($"Dependency {dependency.Name} was not found for manager {manager.Name}, marking to prompt...");
+                            Logger.Warn(
+                                $"Dependency {dependency.Name} was not found for manager {manager.Name}, marking to prompt..."
+                            );
                             missing_deps.Add(dependency);
                         }
                     }
                     else
                     {
-                        Logger.Info($"Dependency {dependency.Name} for manager {manager.Name} is present");
+                        Logger.Info(
+                            $"Dependency {dependency.Name} for manager {manager.Name} is present"
+                        );
                     }
                 }
             }
@@ -442,7 +660,8 @@ namespace UniGetUI
 
         protected override void OnLaunched(LaunchActivatedEventArgs args)
         {
-            MainWindow?.Activate();
+            if (!CoreData.WasDaemon)
+                MainWindow?.Activate();
         }
 
         public async Task ShowMainWindowFromRedirectAsync(AppActivationArguments rawArgs)
@@ -457,15 +676,21 @@ namespace UniGetUI
                 {
                     // If the app redirection event comes from a launch, extract
                     // the CLI arguments and redirect them to the ParameterProcessor
-                    foreach (Match argument in Regex.Matches(launchArguments.Arguments,
-                                 "([^ \"']+|\"[^\"]+\"|'[^']+')"))
+                    foreach (
+                        Match argument in Regex.Matches(
+                            launchArguments.Arguments,
+                            "([^ \"']+|\"[^\"]+\"|'[^']+')"
+                        )
+                    )
                     {
                         MainWindow.ParametersToProcess.Enqueue(argument.Value);
                     }
                 }
                 else
                 {
-                    Logger.Error("REDIRECTOR ACTIVATOR: args.Data was null when casted to ILaunchActivatedEventArgs");
+                    Logger.Error(
+                        "REDIRECTOR ACTIVATOR: args.Data was null when casted to ILaunchActivatedEventArgs"
+                    );
                 }
             }
             else
@@ -481,21 +706,45 @@ namespace UniGetUI
 
         public void DisposeAndQuit(int outputCode = 0)
         {
+            if (Interlocked.Exchange(ref _isQuitting, 1) == 1)
+            {
+                return;
+            }
+
             Logger.Warn("Quitting UniGetUI");
             DWMThreadHelper.ChangeState_DWM(false);
             DWMThreadHelper.ChangeState_XAML(false);
             MainWindow?.Close();
-            BackgroundApi?.Stop();
-            Exit();
+            _ = StopIpcAndExitAsync(outputCode);
             // await Task.Delay(100);
             // Environment.Exit(outputCode);
         }
 
+        public bool IsQuitting => Interlocked.CompareExchange(ref _isQuitting, 0, 0) == 1;
+
+        private async Task StopIpcAndExitAsync(int outputCode)
+        {
+            try
+            {
+                await IpcApi.Stop().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (TimeoutException ex)
+            {
+                Logger.Warn("Timed out while stopping IPC API during shutdown");
+                Logger.Warn(ex);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
+            }
+
+            Environment.Exit(outputCode);
+        }
+
         public void KillAndRestart()
         {
-            Process.Start(CoreData.UniGetUIExecutableFile);
-            Instance.MainWindow?.Close();
-            Environment.Exit(0);
+            CoreTools.ScheduleRelaunchAfterExit();
+            DisposeAndQuit();
         }
     }
 }

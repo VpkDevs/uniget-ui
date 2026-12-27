@@ -1,16 +1,20 @@
 using System.Collections;
 using System.Diagnostics;
 using System.Net;
+using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
-using Windows.Networking.Connectivity;
-using ABI.Windows.ApplicationModel.UserDataTasks;
 using UniGetUI.Core.Classes;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.Language;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
+using UniGetUI.PackageEngine.Enums;
+#if WINDOWS
+using Windows.Networking.Connectivity;
+#endif
 
 namespace UniGetUI.Core.Tools
 {
@@ -24,13 +28,12 @@ namespace UniGetUI.Core.Tools
                 IWebProxy? proxy = null;
                 ICredentials? creds = null;
 
-                if (Settings.Get(Settings.K.EnableProxy)) proxyUri = Settings.GetProxyUrl();
-                if (Settings.Get(Settings.K.EnableProxyAuth)) creds = Settings.GetProxyCredentials();
-                if (proxyUri is not null) proxy = new WebProxy()
-                {
-                    Address = proxyUri,
-                    Credentials = creds
-                };
+                if (Settings.Get(Settings.K.EnableProxy))
+                    proxyUri = Settings.GetProxyUrl();
+                if (Settings.Get(Settings.K.EnableProxyAuth))
+                    creds = Settings.GetProxyCredentials();
+                if (proxyUri is not null)
+                    proxy = new WebProxy() { Address = proxyUri, Credentials = creds };
 
                 return new()
                 {
@@ -43,6 +46,11 @@ namespace UniGetUI.Core.Tools
         }
 
         private static LanguageEngine LanguageEngine = new();
+
+        static CoreTools()
+        {
+            LoadStaticTranslation();
+        }
 
         /// <summary>
         /// Translate a string to the current language
@@ -73,6 +81,20 @@ namespace UniGetUI.Core.Tools
         public static void ReloadLanguageEngineInstance(string ForceLanguage = "")
         {
             LanguageEngine = new LanguageEngine(ForceLanguage);
+            LoadStaticTranslation();
+        }
+
+        private static void LoadStaticTranslation()
+        {
+            string localScopeName = CoreTools.Translate("User | Local");
+            string globalScopeName = CoreTools.Translate("Machine | Global");
+
+            CommonTranslations.ScopeNames[PackageScope.Local] = localScopeName;
+            CommonTranslations.ScopeNames[PackageScope.Global] = globalScopeName;
+
+            CommonTranslations.InvertedScopeNames.Clear();
+            CommonTranslations.InvertedScopeNames.Add(globalScopeName, PackageScope.Global);
+            CommonTranslations.InvertedScopeNames.Add(localScopeName, PackageScope.Local);
         }
 
         /// <summary>
@@ -88,10 +110,29 @@ namespace UniGetUI.Core.Tools
         /// </summary>
         public static void RelaunchProcess()
         {
-            Logger.Debug("Launching process: " + Environment.GetCommandLineArgs()[0].Replace(".dll", ".exe"));
-            Process.Start(Environment.GetCommandLineArgs()[0].Replace(".dll", ".exe"));
+            Logger.Debug("Launching process: " + CoreData.UniGetUIExecutableFile);
+            ScheduleRelaunchAfterExit();
             Logger.Warn("About to kill process");
             Environment.Exit(0);
+        }
+
+        public static void ScheduleRelaunchAfterExit(string? executablePath = null)
+        {
+            executablePath ??= CoreData.UniGetUIExecutableFile;
+            int currentProcessId = Environment.ProcessId;
+            string escapedExecutablePath = executablePath.Replace("'", "''");
+            string command =
+                $"Wait-Process -Id {currentProcessId}; Start-Process -FilePath '{escapedExecutablePath}'";
+
+            Process.Start(
+                new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = $"-NoProfile -WindowStyle Hidden -Command \"{command}\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                }
+            );
         }
 
         /// <summary>
@@ -109,62 +150,33 @@ namespace UniGetUI.Core.Tools
             command = command.Replace(";", "").Replace("&", "").Trim();
             Logger.Debug($"Begin \"which\" search for command {command}");
 
-            string PATH = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) + ";";
-            PATH += Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine) + ";";
-            PATH += Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Process);
-            PATH = PATH.Replace(";;", ";").Trim(';');
+            _ = updateEnv;
 
-            Process process = new()
+            if (string.IsNullOrWhiteSpace(command))
             {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = Path.Join(Environment.SystemDirectory, "where.exe"),
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = CodePagesEncodingProvider.Instance.GetEncoding(CoreData.CODE_PAGE),
-                    StandardErrorEncoding = CodePagesEncodingProvider.Instance.GetEncoding(CoreData.CODE_PAGE),
-                }
-            };
-            if (updateEnv)
-            {
-                process.StartInfo = UpdateEnvironmentVariables(process.StartInfo);
+                Logger.ImportantInfo($"Command {command} was not found on the system");
+                return [];
             }
-            process.StartInfo.Environment["PATH"] = PATH;
-            process.StartInfo.ArgumentList.Add(command);
 
-            try
+            string pathValue = GetSearchPath();
+
+            List<string> lines = FindExecutableMatches(command, pathValue);
+            if (lines.Count is 0)
             {
-                process.Start();
-                string[] lines = process.StandardOutput.ReadToEnd()
-                    .Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
-
-                process.WaitForExit();
-
-                if (process.ExitCode is not 0)
-                    Logger.Warn($"Call to WhichMultiple with file {command} returned non-zero status {process.ExitCode}");
-
-                if (lines.Length is 0)
-                {
-                    Logger.ImportantInfo($"Command {command} was not found on the system");
-                    return [];
-                }
-
-                Logger.Debug($"Command {command} was found on {lines[0]} (with {lines.Length-1} more occurrences)");
-                return lines.ToList();
+                Logger.ImportantInfo($"Command {command} was not found on the system");
+                return [];
             }
-            catch
-            {
-                if (updateEnv) return WhichMultiple(command, false);
-                throw;
-            }
+
+            Logger.Debug(
+                $"Command {command} was found on {lines[0]} (with {lines.Count - 1} more occurrences)"
+            );
+            return lines;
         }
 
         public static Tuple<bool, string> Which(string command, bool updateEnv = true)
         {
             var paths = WhichMultiple(command, updateEnv);
-            return new(paths.Any(), paths.Any() ? paths[0]: "");
+            return new(paths.Any(), paths.Any() ? paths[0] : "");
         }
 
         /// <summary>
@@ -174,13 +186,20 @@ namespace UniGetUI.Core.Tools
         /// <returns>The formatted string</returns>
         public static string FormatAsName(string name)
         {
-            name =
-                name.Replace(".install", "").Replace(".portable", "").Replace("-", " ").Replace("_", " ").Split("/")[^1]
-                    .Split(":")[0];
+            name = name.Replace(".install", "")
+                .Replace(".portable", "")
+                .Replace("-", " ")
+                .Replace("_", " ")
+                .Split("/")[^1]
+                .Split(":")[0];
             string newName = "";
             for (int i = 0; i < name.Length; i++)
             {
-                if (i == 0 || name[i - 1] == ' ' || name[i - 1] == '[' /* for vcpkg options */)
+                if (
+                    i == 0
+                    || name[i - 1] == ' '
+                    || name[i - 1] == '[' /* for vcpkg options */
+                )
                 {
                     newName += name[i].ToString().ToUpper();
                 }
@@ -203,7 +222,8 @@ namespace UniGetUI.Core.Tools
         {
             Random random = new();
             const string pool = "abcdefghijklmnopqrstuvwxyz0123456789";
-            IEnumerable<char> chars = Enumerable.Range(0, length)
+            IEnumerable<char> chars = Enumerable
+                .Range(0, length)
                 .Select(_ => pool[random.Next(0, pool.Length)]);
             return new string(chars.ToArray());
         }
@@ -212,38 +232,63 @@ namespace UniGetUI.Core.Tools
         /// Launches a .bat or .cmd file for the given filename
         /// </summary>
         /// <param name="path">The path of the batch file</param>
-        /// <param name="WindowTitle">Retained for compatibility; the shell-associated application controls the window title.</param>
+        /// <param name="WindowTitle">The title of the window</param>
         /// <param name="RunAsAdmin">Whether the batch file should be launched elevated or not</param>
-        public static async Task LaunchBatchFile(string path, string WindowTitle = "", bool RunAsAdmin = false)
+        public static async Task LaunchBatchFile(
+            string path,
+            string WindowTitle = "",
+            bool RunAsAdmin = false
+        )
         {
             if (string.IsNullOrWhiteSpace(path))
                 throw new ArgumentException("A batch file path is required.", nameof(path));
 
-            string fullPath = Path.GetFullPath(path);
-            string extension = Path.GetExtension(fullPath);
-            if (!extension.Equals(".bat", StringComparison.OrdinalIgnoreCase)
-                && !extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("Only .bat and .cmd files can be launched.", nameof(path));
-
-            if (!File.Exists(fullPath))
-                throw new FileNotFoundException("The batch file does not exist.", fullPath);
-
-            try
+            if (OperatingSystem.IsWindows())
             {
-                ProcessStartInfo startInfo = new()
+                // Never interpolate the path into a cmd.exe command line: launch the
+                // batch file directly via its shell association so metacharacters in
+                // the path cannot be interpreted by a shell.
+                string fullPath = Path.GetFullPath(path);
+                string extension = Path.GetExtension(fullPath);
+                if (!extension.Equals(".bat", StringComparison.OrdinalIgnoreCase)
+                    && !extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException(
+                        "Only .bat and .cmd files can be launched.",
+                        nameof(path)
+                    );
+                if (!File.Exists(fullPath))
+                    throw new FileNotFoundException("The batch file does not exist.", fullPath);
+
+                try
                 {
-                    FileName = fullPath,
-                    UseShellExecute = true,
-                    Verb = RunAsAdmin ? "runas" : string.Empty
-                };
-                using Process? process = Process.Start(startInfo);
+                    using Process p = new();
+                    p.StartInfo.FileName = fullPath;
+                    p.StartInfo.UseShellExecute = true;
+                    p.StartInfo.Verb = RunAsAdmin ? "runas" : string.Empty;
+                    p.Start();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex);
+                }
             }
-            catch (Exception ex)
+            else
             {
-                Logger.Error(ex);
+                try
+                {
+                    using Process p = new();
+                    p.StartInfo.FileName = "/bin/sh";
+                    p.StartInfo.ArgumentList.Add(path);
+                    p.StartInfo.UseShellExecute = false;
+                    p.StartInfo.CreateNoWindow = true;
+                    p.Start();
+                    await p.WaitForExitAsync();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex);
+                }
             }
-
-            await Task.CompletedTask;
         }
 
         /// <summary>
@@ -254,8 +299,14 @@ namespace UniGetUI.Core.Tools
         {
             try
             {
-                return new WindowsPrincipal(WindowsIdentity.GetCurrent())
-                    .IsInRole(WindowsBuiltInRole.Administrator);
+                if (!OperatingSystem.IsWindows())
+                {
+                    return string.Equals(Environment.UserName, "root", StringComparison.Ordinal);
+                }
+
+                return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(
+                    WindowsBuiltInRole.Administrator
+                );
             }
             catch (Exception e)
             {
@@ -265,18 +316,48 @@ namespace UniGetUI.Core.Tools
             }
         }
 
-        public static Task<long> GetFileSizeAsLongAsync(Uri? url)
-            => Task.Run(() => GetFileSizeAsLong(url));
+        /// <summary>
+        /// Checks whether the current process is running inside an MSIX package (Store / sideloaded).
+        /// </summary>
+        /// <returns>True when packaged, false when running unpackaged or on a non-Windows platform.</returns>
+        public static bool IsPackagedApp()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return false;
+            }
 
+            try
+            {
+                int len = 0;
+                int rc = GetCurrentPackageFullName(ref len, IntPtr.Zero);
+                return rc != APPMODEL_ERROR_NO_PACKAGE;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private const int APPMODEL_ERROR_NO_PACKAGE = 15700;
+
+        [DllImport("kernel32.dll", SetLastError = false)]
+        private static extern int GetCurrentPackageFullName(ref int packageFullNameLength, IntPtr packageFullName);
+
+        public static Task<long> GetFileSizeAsLongAsync(Uri? url) =>
+            Task.Run(() => GetFileSizeAsLong(url));
 
         public static long GetFileSizeAsLong(Uri? url)
         {
-            if (url is null) return 0;
+            if (url is null)
+                return 0;
 
             try
             {
                 using HttpClient client = new(CoreTools.GenericHttpClientParameters);
-                HttpResponseMessage response = client.Send(new HttpRequestMessage(HttpMethod.Head, url));
+                HttpResponseMessage response = client.Send(
+                    new HttpRequestMessage(HttpMethod.Head, url)
+                );
                 return response.Content.Headers.ContentLength ?? 0;
             }
             catch (Exception e)
@@ -295,17 +376,29 @@ namespace UniGetUI.Core.Tools
                 var handler = CoreTools.GenericHttpClientParameters;
                 handler.AllowAutoRedirect = false;
                 using HttpClient client = new(handler);
-                HttpResponseMessage response = client.Send(new HttpRequestMessage(HttpMethod.Head, url));
+                HttpResponseMessage response = client.Send(
+                    new HttpRequestMessage(HttpMethod.Head, url)
+                );
 
-                if (response.StatusCode is HttpStatusCode.Moved or HttpStatusCode.Redirect
-                    or HttpStatusCode.RedirectMethod or HttpStatusCode.TemporaryRedirect
-                    or HttpStatusCode.PermanentRedirect)
+                if (
+                    response.StatusCode
+                    is HttpStatusCode.Moved
+                    or HttpStatusCode.Redirect
+                    or HttpStatusCode.RedirectMethod
+                    or HttpStatusCode.TemporaryRedirect
+                    or HttpStatusCode.PermanentRedirect
+                )
                 {
-                    return GetFileName(response.Headers.Location ??
-                                       throw new HttpRequestException("A redirect code was returned but no new location was given"));
+                    return GetFileName(
+                        response.Headers.Location
+                        ?? throw new HttpRequestException(
+                            "A redirect code was returned but no new location was given"
+                        )
+                    );
                 }
 
-                return response.Content.Headers.ContentDisposition?.FileName ?? Path.GetFileName(url.LocalPath);
+                return response.Content.Headers.ContentDisposition?.FileName
+                       ?? Path.GetFileName(url.LocalPath);
             }
             catch (Exception e)
             {
@@ -315,11 +408,9 @@ namespace UniGetUI.Core.Tools
             }
         }
 
-        public static Task<string> GetFileNameAsync(Uri url)
-            => Task.Run(() => GetFileName(url));
+        public static Task<string> GetFileNameAsync(Uri url) => Task.Run(() => GetFileName(url));
 
-
-        public struct Version: IComparable
+        public struct Version : IComparable
         {
             public static readonly Version Null = new(-1, -1, -1, -1);
 
@@ -338,67 +429,101 @@ namespace UniGetUI.Core.Tools
 
             public int CompareTo(object? other_)
             {
-                if (other_ is not Version other) return 0;
+                if (other_ is not Version other)
+                    return 0;
 
                 int major = Major.CompareTo(other.Major);
-                if (major != 0) return major;
+                if (major != 0)
+                    return major;
 
                 int minor = Minor.CompareTo(other.Minor);
-                if (minor != 0) return minor;
+                if (minor != 0)
+                    return minor;
 
                 int patch = Patch.CompareTo(other.Patch);
-                if (patch != 0) return patch;
+                if (patch != 0)
+                    return patch;
 
                 return Remainder.CompareTo(other.Remainder);
             }
 
-            public static bool operator ==(Version left, Version right)
-                => left.CompareTo(right) == 0;
+            public static bool operator ==(Version left, Version right) =>
+                left.CompareTo(right) == 0;
 
-            public static bool operator !=(Version left, Version right)
-                => left.CompareTo(right) != 0;
+            public static bool operator !=(Version left, Version right) =>
+                left.CompareTo(right) != 0;
 
-            public static bool operator >=(Version left, Version right)
-                => left.CompareTo(right) >= 0;
+            public static bool operator >=(Version left, Version right) =>
+                left.CompareTo(right) >= 0;
 
-            public static bool operator <=(Version left, Version right)
-                => left.CompareTo(right) <= 0;
+            public static bool operator <=(Version left, Version right) =>
+                left.CompareTo(right) <= 0;
 
-            public static bool operator >(Version left, Version right)
-                => left.CompareTo(right) > 0;
+            public static bool operator >(Version left, Version right) => left.CompareTo(right) > 0;
 
-            public static bool operator <(Version left, Version right)
-                => left.CompareTo(right) < 0;
+            public static bool operator <(Version left, Version right) => left.CompareTo(right) < 0;
 
-            public bool Equals(Version other)
-                => Major == other.Major && Minor == other.Minor && Patch == other.Patch && Remainder == other.Remainder;
+            public bool Equals(Version other) =>
+                Major == other.Major
+                && Minor == other.Minor
+                && Patch == other.Patch
+                && Remainder == other.Remainder;
 
-            public override bool Equals(object? obj)
-                => obj is Version other && Equals(other);
+            public override bool Equals(object? obj) => obj is Version other && Equals(other);
 
-            public override int GetHashCode()
-                => HashCode.Combine(Major, Minor, Patch, Remainder);
+            public override int GetHashCode() => HashCode.Combine(Major, Minor, Patch, Remainder);
         }
 
         /// <summary>
         /// Converts a string into a double floating-point number.
         /// </summary>
-        /// <param name="Version">Any string</param>
+        /// <param name="version">Any string</param>
         /// <returns>The best approximation of the string as a Version</returns>
-        public static Version VersionStringToStruct(string Version)
+        public static Version VersionStringToStruct(string version)
         {
             try
             {
                 char[] separators = ['.', '-', '/', '#'];
                 string[] versionItems = ["", "", "", ""];
 
+                string[] segments = version.Split(separators, StringSplitOptions.RemoveEmptyEntries);
+                foreach (var segment in segments)
+                {
+                    bool seenDigit = false;
+                    bool seenLetterAfterDigit = false;
+                    bool seenDigitAfterLetter = false;
+                    foreach (char c in segment)
+                    {
+                        if (char.IsDigit(c))
+                        {
+                            if (seenLetterAfterDigit)
+                                seenDigitAfterLetter = true;
+                            seenDigit = true;
+                        }
+                        else if (char.IsLetter(c) && seenDigit)
+                        {
+                            seenLetterAfterDigit = true;
+                        }
+                    }
+
+                    if (seenDigit && seenLetterAfterDigit && seenDigitAfterLetter)
+                    {
+                        Logger.Warn(
+                            $"Version string {version} appears to contain non-numeric characters within a numeric segment and will be treated as unknown");
+                        return CoreTools.Version.Null;
+                    }
+                }
+
                 int dotCount = 0;
                 bool first = true;
 
-                foreach (char c in Version)
+                foreach (char c in version)
                 {
-                    if (char.IsDigit(c)) versionItems[dotCount] += c;
-                    else if (!first && separators.Contains(c)) if (dotCount < 3) dotCount++;
+                    if (char.IsDigit(c))
+                        versionItems[dotCount] += c;
+                    else if (!first && separators.Contains(c))
+                        if (dotCount < 3)
+                            dotCount++;
                     first = false;
                 }
 
@@ -414,9 +539,16 @@ namespace UniGetUI.Core.Tools
             }
             catch
             {
-                Logger.Warn($"Failed to parse version {Version} to float");
+                Logger.Warn($"Failed to parse version {version} to float");
                 return CoreTools.Version.Null;
             }
+        }
+
+        public static System.Version NormalizeVersionForComparison(System.Version version)
+        {
+            return version.Revision >= 0
+                ? new System.Version(version.Major, version.Minor, version.Build)
+                : version;
         }
 
         /// <summary>
@@ -426,7 +558,8 @@ namespace UniGetUI.Core.Tools
         /// <returns>The safe version of the query</returns>
         public static string EnsureSafeQueryString(string query)
         {
-            return query.Replace(";", string.Empty)
+            return query
+                .Replace(";", string.Empty)
                 .Replace("&", string.Empty)
                 .Replace("|", string.Empty)
                 .Replace(">", string.Empty)
@@ -475,28 +608,50 @@ namespace UniGetUI.Core.Tools
         /// Enables GSudo cache for the current process
         /// </summary>
         private static bool _isCaching;
+
         public static async Task CacheUACForCurrentProcess()
         {
             if (Settings.Get(Settings.K.ProhibitElevation))
             {
-                Logger.Error("Elevation is prohibited, CacheUACForCurrentProcess() call will be ignored");
+                Logger.Error(
+                    "Elevation is prohibited, CacheUACForCurrentProcess() call will be ignored"
+                );
                 return;
             }
 
-            while (_isCaching) await Task.Delay(100);
+            while (_isCaching)
+                await Task.Delay(100);
 
             try
             {
                 _isCaching = true;
                 Logger.Info("Caching admin rights for process id " + Environment.ProcessId);
+
+                var elevatorName = Path.GetFileName(CoreData.ElevatorPath);
+
+                // pkexec prompts on every invocation and has no caching protocol.
+                if (elevatorName == "pkexec")
+                {
+                    _isCaching = false;
+                    return;
+                }
+
+                // sudo: -v validates/extends the cached timestamp.
+                // Prepend -A only when the SUDO_ASKPASS helper is configured.
+                // gsudo / UniGetUI Elevator.exe: use the gsudo cache protocol.
                 using Process p = new();
                 p.StartInfo.FileName = CoreData.ElevatorPath;
-                p.StartInfo.ArgumentList.Add("cache");
-                p.StartInfo.ArgumentList.Add("on");
-                p.StartInfo.ArgumentList.Add("--pid");
-                p.StartInfo.ArgumentList.Add(Environment.ProcessId.ToString());
-                p.StartInfo.ArgumentList.Add("-d");
-                p.StartInfo.ArgumentList.Add("1");
+                if (elevatorName == "sudo")
+                    p.StartInfo.ArgumentList.Add(CoreData.ElevatorArgs.Contains("-A") ? "-Av" : "-v");
+                else
+                {
+                    p.StartInfo.ArgumentList.Add("cache");
+                    p.StartInfo.ArgumentList.Add("on");
+                    p.StartInfo.ArgumentList.Add("--pid");
+                    p.StartInfo.ArgumentList.Add(Environment.ProcessId.ToString());
+                    p.StartInfo.ArgumentList.Add("-d");
+                    p.StartInfo.ArgumentList.Add("1");
+                }
                 p.StartInfo.UseShellExecute = false;
                 p.StartInfo.RedirectStandardOutput = true;
                 p.StartInfo.RedirectStandardError = true;
@@ -521,17 +676,37 @@ namespace UniGetUI.Core.Tools
         {
             if (Settings.Get(Settings.K.ProhibitElevation))
             {
-                Logger.Error("Elevation is prohibited, ResetUACForCurrentProcess() call will be ignored");
+                Logger.Error(
+                    "Elevation is prohibited, ResetUACForCurrentProcess() call will be ignored"
+                );
                 return;
             }
 
-            Logger.Info("Resetting administrator rights cache for process id " + Environment.ProcessId);
+            Logger.Info(
+                "Resetting administrator rights cache for process id " + Environment.ProcessId
+            );
+
+            var elevatorName = Path.GetFileName(CoreData.ElevatorPath);
+
+            // pkexec prompts on every invocation and has no caching protocol.
+            if (elevatorName == "pkexec")
+            {
+                return;
+            }
+
+            // sudo: -K removes all cached timestamps.
+            // gsudo / UniGetUI Elevator.exe: use the gsudo cache protocol.
             using Process p = new();
             p.StartInfo.FileName = CoreData.ElevatorPath;
-            p.StartInfo.ArgumentList.Add("cache");
-            p.StartInfo.ArgumentList.Add("off");
-            p.StartInfo.ArgumentList.Add("--pid");
-            p.StartInfo.ArgumentList.Add(Environment.ProcessId.ToString());
+            if (elevatorName == "sudo")
+                p.StartInfo.ArgumentList.Add("-K");
+            else
+            {
+                p.StartInfo.ArgumentList.Add("cache");
+                p.StartInfo.ArgumentList.Add("off");
+                p.StartInfo.ArgumentList.Add("--pid");
+                p.StartInfo.ArgumentList.Add(Environment.ProcessId.ToString());
+            }
             p.StartInfo.UseShellExecute = false;
             p.StartInfo.RedirectStandardOutput = true;
             p.StartInfo.RedirectStandardError = true;
@@ -561,27 +736,13 @@ namespace UniGetUI.Core.Tools
         /// <param name="targetPath">The location of the real folder where to point</param>
         public static void CreateSymbolicLinkDir(string linkPath, string targetPath)
         {
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = "cmd.exe",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            startInfo.ArgumentList.Add("/c");
-            startInfo.ArgumentList.Add("mklink");
-            startInfo.ArgumentList.Add("/D");
-            startInfo.ArgumentList.Add(linkPath);
-            startInfo.ArgumentList.Add(targetPath);
+            Directory.CreateSymbolicLink(linkPath, targetPath);
 
-            Process? p = Process.Start(startInfo);
-            p?.WaitForExit();
-
-            if (p is null || p.ExitCode != 0)
+            if (!Directory.Exists(linkPath))
             {
                 throw new InvalidOperationException(
-                    $"The operation did not complete successfully: \n{p?.StandardOutput.ReadToEnd()}\n{p?.StandardError.ReadToEnd()}\n");
+                    $"The symbolic link '{linkPath}' was not created successfully."
+                );
             }
         }
 
@@ -616,17 +777,39 @@ namespace UniGetUI.Core.Tools
         /// <returns></returns>
         public static ProcessStartInfo UpdateEnvironmentVariables(ProcessStartInfo info)
         {
-            foreach (DictionaryEntry env in Environment.GetEnvironmentVariables(EnvironmentVariableTarget.Machine))
+            if (!OperatingSystem.IsWindows())
+            {
+                foreach (DictionaryEntry env in Environment.GetEnvironmentVariables())
+                {
+                    info.Environment[env.Key?.ToString() ?? "UNKNOWN"] = env.Value?.ToString();
+                }
+
+                return info;
+            }
+
+            foreach (
+                DictionaryEntry env in Environment.GetEnvironmentVariables(
+                    EnvironmentVariableTarget.Machine
+                )
+            )
             {
                 info.Environment[env.Key?.ToString() ?? "UNKNOWN"] = env.Value?.ToString();
             }
 
-            foreach (DictionaryEntry env in Environment.GetEnvironmentVariables(EnvironmentVariableTarget.User))
+            foreach (
+                DictionaryEntry env in Environment.GetEnvironmentVariables(
+                    EnvironmentVariableTarget.User
+                )
+            )
             {
                 string key = env.Key.ToString() ?? "";
                 string newValue = env.Value?.ToString() ?? "";
-                if (info.Environment.TryGetValue(key, out string? oldValue) && oldValue is not null &&
-                    oldValue.Contains(';') && newValue != "")
+                if (
+                    info.Environment.TryGetValue(key, out string? oldValue)
+                    && oldValue is not null
+                    && oldValue.Contains(';')
+                    && newValue != ""
+                )
                 {
                     info.Environment[key] = oldValue + ";" + newValue;
                 }
@@ -642,27 +825,48 @@ namespace UniGetUI.Core.Tools
         /// <summary>
         /// Pings the update server and 3 well-known sites to check for internet availability
         /// </summary>
-        public static async Task WaitForInternetConnection()
-            => await TaskRecycler<int>.RunOrAttachAsync_VOID(_waitForInternetConnection);
+        public static async Task WaitForInternetConnection() =>
+            await TaskRecycler<int>.RunOrAttachAsync_VOID(_waitForInternetConnection);
 
         public static void _waitForInternetConnection()
         {
-            if (Settings.Get(Settings.K.DisableWaitForInternetConnection)) return;
+            if (Settings.Get(Settings.K.DisableWaitForInternetConnection))
+                return;
 
             Logger.Debug("Checking for internet connectivity...");
             bool internetLost = false;
 
+#if WINDOWS
             var profile = NetworkInformation.GetInternetConnectionProfile();
-            while (profile is null || profile.GetNetworkConnectivityLevel() is not NetworkConnectivityLevel.InternetAccess)
+            while (
+                profile is null
+                || profile.GetNetworkConnectivityLevel()
+                    is not NetworkConnectivityLevel.InternetAccess
+            )
             {
                 Thread.Sleep(1000);
                 profile = NetworkInformation.GetInternetConnectionProfile();
                 if (!internetLost)
                 {
-                    Logger.Warn("User is not connected to the internet, waiting for an internet connectio to be available...");
+                    Logger.Warn(
+                        "User is not connected to the internet, waiting for an internet connectio to be available..."
+                    );
                     internetLost = true;
                 }
             }
+#else
+            while (!NetworkInterface.GetIsNetworkAvailable())
+            {
+                Thread.Sleep(1000);
+                if (!internetLost)
+                {
+                    Logger.Warn(
+                        "User is not connected to the internet, waiting for an internet connection to be available..."
+                    );
+                    internetLost = true;
+                }
+            }
+#endif
             Logger.Debug("Internet connectivity was established.");
         }
 
@@ -671,13 +875,20 @@ namespace UniGetUI.Core.Tools
             int done = (int)((progressPercent / 100.0) * (length));
             int rest = length - done;
 
-            return new StringBuilder()
+            StringBuilder builder = new StringBuilder()
                 .Append('[')
-                .Append(new string('#', done))
-                .Append(new string('.', rest))
-                .Append($"] {progressPercent}%")
-                .Append(extra is null ? "" : $" ({extra})")
-                .ToString();
+                .Append('#', done)
+                .Append('.', rest)
+                .Append("] ")
+                .Append(progressPercent)
+                .Append('%');
+
+            if (extra is not null)
+            {
+                builder.Append(" (").Append(extra).Append(')');
+            }
+
+            return builder.ToString();
         }
 
         public static string FormatAsSize(long number, int decimals = 1)
@@ -714,7 +925,14 @@ namespace UniGetUI.Core.Tools
         {
             try
             {
-                if (!File.Exists(path)) throw new FileNotFoundException($"The file {path} was not found");
+                if (!File.Exists(path))
+                    throw new FileNotFoundException($"The file {path} was not found");
+
+                if (!OperatingSystem.IsWindows())
+                {
+                    Launch(Path.GetDirectoryName(path));
+                    return;
+                }
 
                 Process p = new()
                 {
@@ -724,7 +942,7 @@ namespace UniGetUI.Core.Tools
                         Arguments = "/select, \"" + path.Replace("\"", "") + "\"",
                         UseShellExecute = true,
                         CreateNoWindow = true,
-                    }
+                    },
                 };
                 p.Start();
                 await p.WaitForExitAsync();
@@ -740,16 +958,12 @@ namespace UniGetUI.Core.Tools
         {
             try
             {
-                if (path is null) return;
+                if (path is null)
+                    return;
 
                 var p = new Process()
                 {
-                    StartInfo = new()
-                    {
-                        FileName = path,
-                        UseShellExecute = true,
-                        CreateNoWindow = true,
-                    }
+                    StartInfo = new() { FileName = path, UseShellExecute = true, CreateNoWindow = true, },
                 };
                 p.Start();
             }
@@ -764,23 +978,262 @@ namespace UniGetUI.Core.Tools
             return LanguageEngine?.Locale ?? "Unset/Unknown";
         }
 
-        private static readonly HashSet<char> _illegalPathChars = Path.GetInvalidFileNameChars().ToHashSet();
-        public static string MakeValidFileName(string name)
-            => string.Concat(name.Where(x => !_illegalPathChars.Contains(x)));
+        private static readonly HashSet<char> _illegalPathChars = Path.GetInvalidFileNameChars()
+            .ToHashSet();
 
+        public static string MakeValidFileName(string name) =>
+            string.Concat(name.Where(x => !_illegalPathChars.Contains(x)));
 
         // Safely wait for a task that may throw an exception we don't care about
         public static async void FinalizeDangerousTask(Task t)
         {
             try
             {
-                await t.ConfigureAwait(false);   
+                await t.ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 Logger.Error($"Task {t} crashed with exception:");
                 Logger.Error(ex);
             }
+        }
+
+        private static List<string> FindExecutableMatches(string command, string pathValue)
+        {
+            List<string> matches = [];
+            HashSet<string> seen = new(
+                OperatingSystem.IsWindows()
+                    ? StringComparer.OrdinalIgnoreCase
+                    : StringComparer.Ordinal
+            );
+
+            if (HasDirectoryComponent(command))
+            {
+                AddExecutableMatches(
+                    matches,
+                    seen,
+                    Path.GetDirectoryName(command) ?? string.Empty,
+                    Path.GetFileName(command)
+                );
+                return matches;
+            }
+
+            foreach (string directory in EnumerateSearchDirectories(pathValue))
+            {
+                AddExecutableMatches(matches, seen, directory, command);
+            }
+
+            return matches;
+        }
+
+        private static void AddExecutableMatches(
+            List<string> matches,
+            HashSet<string> seen,
+            string directory,
+            string command
+        )
+        {
+            string searchDirectory = NormalizeSearchDirectory(directory);
+            if (searchDirectory.Length is 0)
+            {
+                return;
+            }
+
+            foreach (string candidateName in EnumerateCandidateFileNames(command))
+            {
+                TryAddExecutablePath(Path.Combine(searchDirectory, candidateName), matches, seen);
+            }
+        }
+
+        private static IEnumerable<string> EnumerateSearchDirectories(string pathValue)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                yield return Environment.CurrentDirectory;
+            }
+
+            foreach (string pathEntry in pathValue.Split(Path.PathSeparator))
+            {
+                string normalizedEntry = NormalizeSearchDirectory(pathEntry);
+                if (normalizedEntry.Length is not 0)
+                {
+                    yield return normalizedEntry;
+                }
+            }
+        }
+
+        private static string NormalizeSearchDirectory(string? pathEntry)
+        {
+            if (string.IsNullOrWhiteSpace(pathEntry))
+            {
+                return Environment.CurrentDirectory;
+            }
+
+            return pathEntry.Trim().Trim('"');
+        }
+
+        private static IEnumerable<string> EnumerateCandidateFileNames(string command)
+        {
+            if (!OperatingSystem.IsWindows() || Path.HasExtension(command))
+            {
+                yield return command;
+                yield break;
+            }
+
+            foreach (string extension in GetWindowsExecutableExtensions())
+            {
+                yield return command + extension;
+            }
+        }
+
+        private static IReadOnlyList<string> GetWindowsExecutableExtensions()
+        {
+            List<string> extensions = (
+                    Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD"
+                )
+                .Split(';', StringSplitOptions.RemoveEmptyEntries)
+                .Select(extension => extension.Trim())
+                .Where(extension => !string.IsNullOrWhiteSpace(extension))
+                .Select(extension => extension.StartsWith('.') ? extension : "." + extension)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            return extensions.Count > 0 ? extensions : [".COM", ".EXE", ".BAT", ".CMD"];
+        }
+
+        private static void TryAddExecutablePath(
+            string candidatePath,
+            List<string> matches,
+            HashSet<string> seen
+        )
+        {
+            if (!File.Exists(candidatePath) || !IsExecutablePath(candidatePath))
+            {
+                return;
+            }
+
+            string fullPath = Path.GetFullPath(candidatePath);
+            if (seen.Add(fullPath))
+            {
+                matches.Add(fullPath);
+            }
+        }
+
+        private static bool IsExecutablePath(string candidatePath)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return true;
+            }
+
+            try
+            {
+                const UnixFileMode ExecutableBits =
+                    UnixFileMode.UserExecute
+                    | UnixFileMode.GroupExecute
+                    | UnixFileMode.OtherExecute;
+
+                return (File.GetUnixFileMode(candidatePath) & ExecutableBits) is not 0;
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+            catch (NotSupportedException)
+            {
+                return false;
+            }
+        }
+
+        private static bool HasDirectoryComponent(string command) =>
+            Path.IsPathRooted(command)
+            || command.Contains(Path.DirectorySeparatorChar)
+            || command.Contains(Path.AltDirectorySeparatorChar);
+
+        private static string GetSearchPath()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                string currentPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+                if (IsRunningInWsl())
+                {
+                    currentPath = RemoveWindowsHostPathEntries(currentPath);
+                }
+
+                return currentPath;
+            }
+
+            string separator = Path.PathSeparator.ToString();
+            string pathValue =
+            (
+                Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User)
+                ?? string.Empty
+            ) + separator;
+            pathValue +=
+            (
+                Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine)
+                ?? string.Empty
+            ) + separator;
+            pathValue +=
+                Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Process)
+                ?? string.Empty;
+            return pathValue.Replace(separator + separator, separator).Trim(Path.PathSeparator);
+        }
+
+        private static bool IsRunningInWsl()
+        {
+            if (!OperatingSystem.IsLinux())
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WSL_DISTRO_NAME")))
+            {
+                return true;
+            }
+
+            return !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WSL_INTEROP"));
+        }
+
+        private static string RemoveWindowsHostPathEntries(string pathValue)
+        {
+            if (string.IsNullOrWhiteSpace(pathValue))
+            {
+                return string.Empty;
+            }
+
+            string separator = Path.PathSeparator.ToString();
+            IEnumerable<string> filteredEntries = pathValue
+                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Select(entry => entry.Trim())
+                .Where(entry => !IsWindowsHostMountPath(entry));
+
+            return string.Join(separator, filteredEntries);
+        }
+
+        private static bool IsWindowsHostMountPath(string pathEntry)
+        {
+            if (!pathEntry.StartsWith("/mnt/", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (pathEntry.Length < 6)
+            {
+                return false;
+            }
+
+            char driveLetter = pathEntry[5];
+            if (!char.IsAsciiLetter(driveLetter))
+            {
+                return false;
+            }
+
+            return pathEntry.Length == 6 || pathEntry[6] == '/';
         }
     }
 }

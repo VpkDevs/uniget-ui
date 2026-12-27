@@ -19,31 +19,42 @@ using Architecture = UniGetUI.PackageEngine.Enums.Architecture;
 
 namespace UniGetUI.PackageEngine.Managers.ScoopManager
 {
-
     public class Scoop : PackageManager
     {
-        public static new string[] FALSE_PACKAGE_IDS = ["No", "WARN"];
-        public static new string[] FALSE_PACKAGE_VERSIONS = ["Matches", "Install", "failed", "failed,", "Manifest", "removed", "removed,"];
+        public static string[] FALSE_PACKAGE_IDS = ["No", "WARN"];
+        public static string[] FALSE_PACKAGE_VERSIONS =
+        [
+            "Matches",
+            "Install",
+            "failed",
+            "failed,",
+            "Manifest",
+            "removed",
+            "removed,",
+        ];
 
         private long LastScoopSourceUpdateTime;
 
         public Scoop()
         {
-            Dependencies = [
+            Dependencies =
+            [
                 // Scoop-Search is required for search to work
                 new ManagerDependency(
                     "Scoop-Search",
                     CoreData.PowerShell5,
                     "-ExecutionPolicy Bypass -NoLogo -NoProfile -Command \"& {scoop install main/scoop-search; if($error.count -ne 0){pause}}\"",
                     "scoop install main/scoop-search",
-                    async () => (await CoreTools.WhichAsync("scoop-search.exe")).Item1),
+                    async () => (await CoreTools.WhichAsync("scoop-search.exe")).Item1
+                ),
                 // GIT is required for scoop updates to work
                 new ManagerDependency(
                     "Git",
                     CoreData.PowerShell5,
                     "-ExecutionPolicy Bypass -NoLogo -NoProfile -Command \"& {scoop install main/git; if($error.count -ne 0){pause}}\"",
                     "scoop install main/git",
-                    async () => (await CoreTools.WhichAsync("git.exe")).Item1)
+                    async () => (await CoreTools.WhichAsync("git.exe")).Item1
+                ),
             ];
 
             Capabilities = new ManagerCapabilities
@@ -54,39 +65,95 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                 CanListDependencies = true,
                 CanRemoveDataOnUninstall = true,
                 SupportsCustomArchitectures = true,
-                SupportedCustomArchitectures = [Architecture.x86, Architecture.x64, Architecture.arm64],
+                SupportedCustomArchitectures =
+                [
+                    Architecture.x86,
+                    Architecture.x64,
+                    Architecture.arm64,
+                ],
                 SupportsCustomScopes = true,
                 SupportsCustomSources = true,
                 Sources = new SourceCapabilities
                 {
                     KnowsPackageCount = true,
-                    KnowsUpdateDate = true
+                    KnowsUpdateDate = true,
                 },
                 SupportsProxy = ProxySupport.No,
-                SupportsProxyAuth = false
+                SupportsProxyAuth = false,
+                KnowsPackageReleaseDate = PackageReleaseDateSupport.No,
             };
 
             Properties = new ManagerProperties
             {
+                Id = "scoop",
                 Name = "Scoop",
-                Description = CoreTools.Translate("Great repository of unknown but useful utilities and other interesting packages.<br>Contains: <b>Utilities, Command-line programs, General Software (extras bucket required)</b>"),
+                Description = CoreTools.Translate(
+                    "Great repository of unknown but useful utilities and other interesting packages.<br>Contains: <b>Utilities, Command-line programs, General Software (extras bucket required)</b>"
+                ),
                 IconId = IconType.Scoop,
                 ColorIconId = "scoop_color",
                 ExecutableFriendlyName = "scoop",
                 InstallVerb = "install",
                 UpdateVerb = "update",
                 UninstallVerb = "uninstall",
-                KnownSources = [new ManagerSource(this, "main", new Uri("https://github.com/ScoopInstaller/Main")),
-                                new ManagerSource(this, "extras", new Uri("https://github.com/ScoopInstaller/Extras")),
-                                new ManagerSource(this, "versions", new Uri("https://github.com/ScoopInstaller/Versions")),
-                                new ManagerSource(this, "nirsoft", new Uri("https://github.com/ScoopInstaller/Nirsoft")),
-                                new ManagerSource(this, "sysinternals", new Uri("https://github.com/niheaven/scoop-sysinternals")),
-                                new ManagerSource(this, "php", new Uri("https://github.com/ScoopInstaller/PHP")),
-                                new ManagerSource(this, "nerd-fonts", new Uri("https://github.com/matthewjberger/scoop-nerd-fonts")),
-                                new ManagerSource(this, "nonportable", new Uri("https://github.com/ScoopInstaller/Nonportable")),
-                                new ManagerSource(this, "java", new Uri("https://github.com/ScoopInstaller/Java")),
-                                new ManagerSource(this, "games", new Uri("https://github.com/Calinou/scoop-games"))],
-                DefaultSource = new ManagerSource(this, "main", new Uri("https://github.com/ScoopInstaller/Main")),
+                KnownSources =
+                [
+                    new ManagerSource(
+                        this,
+                        "main",
+                        new Uri("https://github.com/ScoopInstaller/Main")
+                    ),
+                    new ManagerSource(
+                        this,
+                        "extras",
+                        new Uri("https://github.com/ScoopInstaller/Extras")
+                    ),
+                    new ManagerSource(
+                        this,
+                        "versions",
+                        new Uri("https://github.com/ScoopInstaller/Versions")
+                    ),
+                    new ManagerSource(
+                        this,
+                        "nirsoft",
+                        new Uri("https://github.com/ScoopInstaller/Nirsoft")
+                    ),
+                    new ManagerSource(
+                        this,
+                        "sysinternals",
+                        new Uri("https://github.com/niheaven/scoop-sysinternals")
+                    ),
+                    new ManagerSource(
+                        this,
+                        "php",
+                        new Uri("https://github.com/ScoopInstaller/PHP")
+                    ),
+                    new ManagerSource(
+                        this,
+                        "nerd-fonts",
+                        new Uri("https://github.com/matthewjberger/scoop-nerd-fonts")
+                    ),
+                    new ManagerSource(
+                        this,
+                        "nonportable",
+                        new Uri("https://github.com/ScoopInstaller/Nonportable")
+                    ),
+                    new ManagerSource(
+                        this,
+                        "java",
+                        new Uri("https://github.com/ScoopInstaller/Java")
+                    ),
+                    new ManagerSource(
+                        this,
+                        "games",
+                        new Uri("https://github.com/Calinou/scoop-games")
+                    ),
+                ],
+                DefaultSource = new ManagerSource(
+                    this,
+                    "main",
+                    new Uri("https://github.com/ScoopInstaller/Main")
+                ),
             };
 
             SourcesHelper = new ScoopSourceHelper(this);
@@ -94,10 +161,216 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             OperationHelper = new ScoopPkgOperationHelper(this);
         }
 
+        internal IReadOnlyList<Package> ParseSearchOutput(IEnumerable<string> lines)
+        {
+            List<Package> packages = [];
+            IManagerSource source = Properties.DefaultSource;
+
+            foreach (string line in lines)
+            {
+                if (line.StartsWith("'"))
+                {
+                    string sourceName = line.Split(" ")[0].Replace("'", "");
+                    source = SourcesHelper.Factory.GetSourceOrDefault(sourceName);
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                string[] elements = line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (elements.Length < 2)
+                {
+                    continue;
+                }
+
+                for (int i = 0; i < elements.Length; i++)
+                {
+                    elements[i] = elements[i].Trim();
+                }
+
+                if (
+                    FALSE_PACKAGE_IDS.Contains(elements[0])
+                    || FALSE_PACKAGE_VERSIONS.Contains(elements[1])
+                )
+                {
+                    continue;
+                }
+
+                packages.Add(
+                    new Package(
+                        CoreTools.FormatAsName(elements[0]),
+                        elements[0],
+                        elements[1].Replace("(", "").Replace(")", ""),
+                        source,
+                        this
+                    )
+                );
+            }
+
+            return packages;
+        }
+
+        internal IReadOnlyList<Package> ParseAvailableUpdates(
+            IEnumerable<string> lines,
+            IEnumerable<IPackage> installedPackages
+        )
+        {
+            Dictionary<string, IPackage> installedPackageMap = [];
+            foreach (IPackage installedPackage in installedPackages)
+            {
+                string key = installedPackage.Id + "." + installedPackage.VersionString;
+                if (!installedPackageMap.ContainsKey(key))
+                {
+                    installedPackageMap.Add(key, installedPackage);
+                }
+            }
+
+            List<Package> packages = [];
+            bool dashesPassed = false;
+            foreach (string line in lines)
+            {
+                if (!dashesPassed)
+                {
+                    if (line.Contains("---"))
+                    {
+                        dashesPassed = true;
+                    }
+
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                string[] elements = Regex
+                    .Replace(line, " {2,}", " ")
+                    .Trim()
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (elements.Length < 3)
+                {
+                    continue;
+                }
+
+                for (int i = 0; i < elements.Length; i++)
+                {
+                    elements[i] = elements[i].Trim();
+                }
+
+                if (
+                    FALSE_PACKAGE_IDS.Contains(elements[0])
+                    || FALSE_PACKAGE_VERSIONS.Contains(elements[1])
+                    || FALSE_PACKAGE_VERSIONS.Contains(elements[2])
+                )
+                {
+                    continue;
+                }
+
+                if (
+                    installedPackageMap.TryGetValue(
+                        elements[0] + "." + elements[1],
+                        out IPackage? installedPackage
+                    )
+                )
+                {
+                    OverridenInstallationOptions options = new(installedPackage.OverridenOptions.Scope);
+                    packages.Add(
+                        new Package(
+                            CoreTools.FormatAsName(elements[0]),
+                            elements[0],
+                            elements[1],
+                            elements[2],
+                            installedPackage.Source,
+                            this,
+                            options
+                        )
+                    );
+                }
+            }
+
+            return packages;
+        }
+
+        internal IReadOnlyList<Package> ParseInstalledPackages(IEnumerable<string> lines)
+        {
+            List<Package> packages = [];
+            bool dashesPassed = false;
+            foreach (string line in lines)
+            {
+                if (!dashesPassed)
+                {
+                    if (line.Contains("---"))
+                    {
+                        dashesPassed = true;
+                    }
+
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                string[] elements = Regex
+                    .Replace(line, " {2,}", " ")
+                    .Trim()
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (elements.Length < 3)
+                {
+                    continue;
+                }
+
+                if (elements[2].Contains(":\\"))
+                {
+                    var path = Regex.Match(
+                        line,
+                        "[A-Za-z]:(?:[\\\\\\/][^\\\\\\/\\n]+)+(?:.json|…)"
+                    );
+                    if (!string.IsNullOrEmpty(path.Value))
+                    {
+                        elements[2] = path.Value;
+                    }
+                }
+
+                for (int i = 0; i < elements.Length; i++)
+                {
+                    elements[i] = elements[i].Trim();
+                }
+
+                if (
+                    FALSE_PACKAGE_IDS.Contains(elements[0])
+                    || FALSE_PACKAGE_VERSIONS.Contains(elements[1])
+                )
+                {
+                    continue;
+                }
+
+                OverridenInstallationOptions options = new(
+                    line.Contains("Global install") ? PackageScope.Global : PackageScope.User
+                );
+
+                packages.Add(
+                    new Package(
+                        CoreTools.FormatAsName(elements[0]),
+                        elements[0],
+                        elements[1],
+                        SourcesHelper.Factory.GetSourceOrDefault(elements[2]),
+                        this,
+                        options
+                    )
+                );
+            }
+
+            return packages;
+        }
+
         protected override IReadOnlyList<Package> FindPackages_UnSafe(string query)
         {
-            List<Package> Packages = [];
-
             var (found, path) = CoreTools.Which("scoop-search.exe");
             if (!found)
             {
@@ -110,10 +383,13 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                         UseShellExecute = false,
                         RedirectStandardOutput = true,
                         RedirectStandardError = true,
-                        CreateNoWindow = true
-                    }
+                        CreateNoWindow = true,
+                    },
                 };
-                IProcessTaskLogger aux_logger = TaskLogger.CreateNew(LoggableTaskType.InstallManagerDependency, proc);
+                IProcessTaskLogger aux_logger = TaskLogger.CreateNew(
+                    LoggableTaskType.InstallManagerDependency,
+                    proc
+                );
                 proc.Start();
                 aux_logger.AddToStdOut(proc.StandardOutput.ReadToEnd());
                 aux_logger.AddToStdErr(proc.StandardError.ReadToEnd());
@@ -132,69 +408,30 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    StandardOutputEncoding = System.Text.Encoding.UTF8
-                }
+                    StandardOutputEncoding = System.Text.Encoding.UTF8,
+                },
             };
             p.StartInfo = CoreTools.UpdateEnvironmentVariables(p.StartInfo);
             IProcessTaskLogger logger = TaskLogger.CreateNew(LoggableTaskType.FindPackages, p);
 
             p.Start();
 
+            List<string> lines = [];
             string? line;
-            IManagerSource source = Properties.DefaultSource;
             while ((line = p.StandardOutput.ReadLine()) is not null)
             {
                 logger.AddToStdOut(line);
-                if (line.StartsWith("'"))
-                {
-                    string sourceName = line.Split(" ")[0].Replace("'", "");
-                    source = SourcesHelper.Factory.GetSourceOrDefault(sourceName);
-                }
-                else if (line.Trim() != "")
-                {
-                    string[] elements = line.Trim().Split(" ");
-                    if (elements.Length < 2)
-                    {
-                        continue;
-                    }
-
-                    for (int i = 0; i < elements.Length; i++)
-                    {
-                        elements[i] = elements[i].Trim();
-                    }
-
-                    if (FALSE_PACKAGE_IDS.Contains(elements[0])
-                        || FALSE_PACKAGE_VERSIONS.Contains(elements[1]))
-                    {
-                        continue;
-                    }
-
-                    Packages.Add(new Package(
-                        CoreTools.FormatAsName(elements[0]),
-                        elements[0],
-                        elements[1].Replace("(", "").Replace(")", ""),
-                        source,
-                        this));
-                }
+                lines.Add(line);
             }
             logger.AddToStdErr(p.StandardError.ReadToEnd());
             p.WaitForExit();
             logger.Close(p.ExitCode);
-            return Packages;
+            return ParseSearchOutput(lines);
         }
 
         protected override IReadOnlyList<Package> GetAvailableUpdates_UnSafe()
         {
-            Dictionary<string, IPackage> InstalledPackages = [];
-            foreach (IPackage InstalledPackage in GetInstalledPackages())
-            {
-                if (!InstalledPackages.ContainsKey(InstalledPackage.Id + "." + InstalledPackage.VersionString))
-                {
-                    InstalledPackages.Add(InstalledPackage.Id + "." + InstalledPackage.VersionString, InstalledPackage);
-                }
-            }
-
-            List<Package> Packages = [];
+            IReadOnlyList<IPackage> installedPackages = GetInstalledPackages();
 
             using Process p = new()
             {
@@ -206,75 +443,31 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    StandardOutputEncoding = System.Text.Encoding.UTF8
-                }
+                    StandardOutputEncoding = System.Text.Encoding.UTF8,
+                },
             };
             IProcessTaskLogger logger = TaskLogger.CreateNew(LoggableTaskType.ListUpdates, p);
 
             p.Start();
 
+            List<string> lines = [];
             string? line;
-            bool DashesPassed = false;
             while ((line = p.StandardOutput.ReadLine()) is not null)
             {
                 logger.AddToStdOut(line);
-                if (!DashesPassed)
-                {
-                    if (line.Contains("---"))
-                    {
-                        DashesPassed = true;
-                    }
-                }
-                else if (line.Trim() != "")
-                {
-                    string[] elements = Regex.Replace(line, " {2,}", " ").Trim().Split(" ");
-                    if (elements.Length < 3)
-                    {
-                        continue;
-                    }
-
-                    for (int i = 0; i < elements.Length; i++)
-                    {
-                        elements[i] = elements[i].Trim();
-                    }
-
-                    if (FALSE_PACKAGE_IDS.Contains(elements[0])
-                        || FALSE_PACKAGE_VERSIONS.Contains(elements[1])
-                        || FALSE_PACKAGE_VERSIONS.Contains(elements[2]))
-                    {
-                        continue;
-                    }
-
-                    if (InstalledPackages.TryGetValue(elements[0] + "." + elements[1], out IPackage? InstalledPackage))
-                    {
-                        OverridenInstallationOptions options = new(InstalledPackage.OverridenOptions.Scope);
-                        Packages.Add(new Package(
-                            CoreTools.FormatAsName(elements[0]),
-                            elements[0],
-                            elements[1],
-                            elements[2],
-                            InstalledPackage.Source,
-                            this,
-                            options));
-                    }
-                    else
-                    {
-                        Logger.Warn("Upgradable scoop package not listed on installed packages - id=" + elements[0]);
-                    }
-                }
+                lines.Add(line);
             }
             logger.AddToStdErr(p.StandardError.ReadToEnd());
             p.WaitForExit();
             logger.Close(p.ExitCode);
-            return Packages;
+            return ParseAvailableUpdates(lines, installedPackages);
         }
 
-        protected override IReadOnlyList<Package> GetInstalledPackages_UnSafe()
-            => TaskRecycler<IReadOnlyList<Package>>.RunOrAttach(_getInstalledPackages_UnSafe, 15);
+        protected override IReadOnlyList<Package> GetInstalledPackages_UnSafe() =>
+            TaskRecycler<IReadOnlyList<Package>>.RunOrAttach(_getInstalledPackages_UnSafe, 15);
+
         private IReadOnlyList<Package> _getInstalledPackages_UnSafe()
         {
-            List<Package> Packages = [];
-
             using Process p = new()
             {
                 StartInfo = new ProcessStartInfo
@@ -285,70 +478,35 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    StandardOutputEncoding = System.Text.Encoding.UTF8
-                }
+                    StandardOutputEncoding = System.Text.Encoding.UTF8,
+                },
             };
-            IProcessTaskLogger logger = TaskLogger.CreateNew(LoggableTaskType.ListInstalledPackages, p);
+            IProcessTaskLogger logger = TaskLogger.CreateNew(
+                LoggableTaskType.ListInstalledPackages,
+                p
+            );
             p.Start();
 
+            List<string> lines = [];
             string? line;
-            bool DashesPassed = false;
             while ((line = p.StandardOutput.ReadLine()) is not null)
             {
                 logger.AddToStdOut(line);
-                if (!DashesPassed)
-                {
-                    if (line.Contains("---"))
-                    {
-                        DashesPassed = true;
-                    }
-                }
-                else if (line.Trim() != "")
-                {
-                    string[] elements = Regex.Replace(line, " {2,}", " ").Trim().Split(" ");
-                    if (elements.Length < 3)
-                        continue;
-
-                    if (elements[2].Contains(":\\"))
-                    {
-                        var path = Regex.Match(line, "[A-Za-z]:(?:[\\\\\\/][^\\\\\\/\\n]+)+(?:.json|…)");
-                        elements[2] = path.Value;
-                    }
-
-                    for (int i = 0; i < elements.Length; i++)
-                    {
-                        elements[i] = elements[i].Trim();
-                    }
-
-                    if (FALSE_PACKAGE_IDS.Contains(elements[0]) || FALSE_PACKAGE_VERSIONS.Contains(elements[1]))
-                    {
-                        continue;
-                    }
-
-                    OverridenInstallationOptions options = new(
-                        line.Contains("Global install") ? PackageScope.Global : PackageScope.User
-                    );
-
-                    Packages.Add(new Package(
-                        CoreTools.FormatAsName(elements[0]),
-                        elements[0],
-                        elements[1],
-                        SourcesHelper.Factory.GetSourceOrDefault(elements[2]),
-                        this,
-                        options));
-                }
+                lines.Add(line);
             }
             logger.AddToStdErr(p.StandardError.ReadToEnd());
             p.WaitForExit();
             logger.Close(p.ExitCode);
-            return Packages;
+            return ParseInstalledPackages(lines);
         }
 
         public override void RefreshPackageIndexes()
         {
             if (new TimeSpan(DateTime.Now.Ticks - LastScoopSourceUpdateTime).TotalMinutes < 10)
             {
-                Logger.Info("Scoop buckets have been already refreshed in the last ten minutes, skipping.");
+                Logger.Info(
+                    "Scoop buckets have been already refreshed in the last ten minutes, skipping."
+                );
                 return;
             }
             LastScoopSourceUpdateTime = DateTime.Now.Ticks;
@@ -362,7 +520,7 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                 RedirectStandardError = true,
                 RedirectStandardInput = true,
                 CreateNoWindow = true,
-                StandardOutputEncoding = System.Text.Encoding.UTF8
+                StandardOutputEncoding = System.Text.Encoding.UTF8,
             };
             p.StartInfo = StartInfo;
             IProcessTaskLogger logger = TaskLogger.CreateNew(LoggableTaskType.RefreshIndexes, p);
@@ -373,18 +531,24 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             logger.Close(p.ExitCode);
         }
 
-        public override IReadOnlyList<string> FindCandidateExecutableFiles()
-            => CoreTools.WhichMultiple("scoop.ps1");
+        public override IReadOnlyList<string> FindCandidateExecutableFiles() =>
+            CoreTools.WhichMultiple("scoop.ps1");
 
-        protected override void _loadManagerExecutableFile(out bool found, out string path, out string callArguments)
+        protected override void _loadManagerExecutableFile(
+            out bool found,
+            out string path,
+            out string callArguments
+        )
         {
             path = CoreData.PowerShell5;
             var (pwshFound, pwshPath) = CoreTools.Which("pwsh.exe");
-            if (pwshFound) path = pwshPath;
+            if (pwshFound)
+                path = pwshPath;
 
             var (_found, executable) = GetExecutableFile();
             found = _found;
-            callArguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"{executable.Replace(" ", "` ")}\" ";
+            callArguments =
+                $"-NoProfile -ExecutionPolicy Bypass -Command \"{executable.Replace(" ", "` ")}\" ";
         }
 
         protected override void _loadManagerVersion(out string version)
@@ -399,8 +563,8 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true,
-                    StandardOutputEncoding = System.Text.Encoding.UTF8
-                }
+                    StandardOutputEncoding = System.Text.Encoding.UTF8,
+                },
             };
             process.Start();
             version = process.StandardOutput.ReadToEnd().Trim();
@@ -408,17 +572,25 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
 
         protected override void _performExtraLoadingSteps()
         {
-            if(Settings.Get(Settings.K.EnableScoopCleanup))
+            if (Settings.Get(Settings.K.EnableScoopCleanup))
             {
                 RunCleanup();
             }
         }
 
         private void RunCleanup() => _ = _runCleanup();
+
         private async Task _runCleanup()
         {
             Logger.Info("Starting scoop cleanup...");
-            foreach (string command in new[] { " cache rm *", " cleanup --all --cache", " cleanup --all --global --cache" })
+            foreach (
+                string command in new[]
+                {
+                    " cache rm *",
+                    " cleanup --all --cache",
+                    " cleanup --all --global --cache",
+                }
+            )
             {
                 using Process p = new()
                 {
@@ -430,8 +602,8 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                         RedirectStandardOutput = true,
                         RedirectStandardError = true,
                         CreateNoWindow = true,
-                        StandardOutputEncoding = System.Text.Encoding.UTF8
-                    }
+                        StandardOutputEncoding = System.Text.Encoding.UTF8,
+                    },
                 };
                 p.Start();
                 await p.WaitForExitAsync();

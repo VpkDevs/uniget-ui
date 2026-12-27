@@ -19,12 +19,20 @@ namespace UniGetUI.Interface.Widgets
         public string __suffix = "";
         public string Suffix
         {
-            set { __suffix = value; ApplyText(null); }
+            set
+            {
+                __suffix = value;
+                ApplyText(null);
+            }
         }
         public string __prefix = "";
         public string Prefix
         {
-            set { __prefix = value; ApplyText(null); }
+            set
+            {
+                __prefix = value;
+                ApplyText(null);
+            }
         }
 
         public TextWrapping WrappingMode
@@ -35,16 +43,27 @@ namespace UniGetUI.Interface.Widgets
         public TranslatedTextBlock()
         {
             InitializeComponent();
+            Loaded += (s, e) =>
+            {
+                if (Parent is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase parentBtn && string.IsNullOrEmpty(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(parentBtn)))
+                {
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(parentBtn, _textBlock.Text);
+                }
+            };
         }
 
         public void ApplyText(string? text)
         {
             try
             {
-                if (text is not null) __text = CoreTools.Translate(text);
-                if (_textBlock is not null)
+                if (text is not null)
+                    __text = CoreTools.Translate(text);
+                _textBlock.Text = __prefix + __text + __suffix;
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, _textBlock.Text);
+
+                if (IsLoaded && Parent is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase parentBtn)
                 {
-                    _textBlock.Text = __prefix + __text + __suffix;
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(parentBtn, _textBlock.Text);
                 }
             }
             catch (Exception ex)

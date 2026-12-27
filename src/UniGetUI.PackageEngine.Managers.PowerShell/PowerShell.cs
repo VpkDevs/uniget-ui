@@ -35,23 +35,42 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     KnowsUpdateDate = false,
                 },
                 SupportsProxy = ProxySupport.Partially,
-                SupportsProxyAuth = true
+                SupportsProxyAuth = true,
+                KnowsPackageReleaseDate = PackageReleaseDateSupport.Yes,
             };
 
             Properties = new ManagerProperties
             {
+                Id = "winps",
                 Name = "PowerShell",
                 DisplayName = "PowerShell 5.x",
-                Description = CoreTools.Translate("PowerShell's package manager. Find libraries and scripts to expand PowerShell capabilities<br>Contains: <b>Modules, Scripts, Cmdlets</b>"),
+                Description = CoreTools.Translate(
+                    "PowerShell's package manager. Find libraries and scripts to expand PowerShell capabilities<br>Contains: <b>Modules, Scripts, Cmdlets</b>"
+                ),
                 IconId = IconType.PowerShell,
                 ColorIconId = "powershell_color",
                 ExecutableFriendlyName = "powershell.exe",
                 InstallVerb = "Install-Module",
                 UninstallVerb = "Uninstall-Module",
                 UpdateVerb = "Update-Module",
-                KnownSources = [new ManagerSource(this, "PSGallery", new Uri("https://www.powershellgallery.com/api/v2")),
-                                new ManagerSource(this, "PoshTestGallery", new Uri("https://www.poshtestgallery.com/api/v2"))],
-                DefaultSource = new ManagerSource(this, "PSGallery", new Uri("https://www.powershellgallery.com/api/v2")),
+                KnownSources =
+                [
+                    new ManagerSource(
+                        this,
+                        "PSGallery",
+                        new Uri("https://www.powershellgallery.com/api/v2")
+                    ),
+                    new ManagerSource(
+                        this,
+                        "PoshTestGallery",
+                        new Uri("https://www.poshtestgallery.com/api/v2")
+                    ),
+                ],
+                DefaultSource = new ManagerSource(
+                    this,
+                    "PSGallery",
+                    new Uri("https://www.powershellgallery.com/api/v2")
+                ),
             };
 
             DetailsHelper = new PowerShellDetailsHelper(this);
@@ -72,59 +91,44 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     RedirectStandardInput = true,
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    StandardOutputEncoding = Encoding.UTF8
-                }
+                    StandardOutputEncoding = Encoding.UTF8,
+                },
             };
 
-            IProcessTaskLogger logger = TaskLogger.CreateNew(LoggableTaskType.ListInstalledPackages, p);
+            IProcessTaskLogger logger = TaskLogger.CreateNew(
+                LoggableTaskType.ListInstalledPackages,
+                p
+            );
 
             p.Start();
             string? line;
-            List<Package> Packages = [];
-            bool DashesPassed = false;
+            List<string> outputLines = [];
             while ((line = p.StandardOutput.ReadLine()) is not null)
             {
                 logger.AddToStdOut(line);
-                if (!DashesPassed)
-                {
-                    if (line.Contains("-----"))
-                    {
-                        DashesPassed = true;
-                    }
-                }
-                else
-                {
-                    string[] elements = Regex.Replace(line, " {2,}", " ").Split(' ');
-                    if (elements.Length < 3)
-                    {
-                        continue;
-                    }
-
-                    for (int i = 0; i < elements.Length; i++)
-                    {
-                        elements[i] = elements[i].Trim();
-                    }
-
-                    Packages.Add(new Package(CoreTools.FormatAsName(elements[1]), elements[1], elements[0],
-                        SourcesHelper.Factory.GetSourceOrDefault(elements[2]), this));
-                }
+                outputLines.Add(line);
             }
 
             logger.AddToStdErr(p.StandardError.ReadToEnd());
             p.WaitForExit();
             logger.Close(p.ExitCode);
 
-            return Packages;
+            return ParseInstalledPackages(outputLines, this);
         }
 
         public override List<string> FindCandidateExecutableFiles()
         {
             var candidates = CoreTools.WhichMultiple("powershell.exe");
-            if(candidates.Count is 0) candidates.Add(CoreData.PowerShell5);
+            if (candidates.Count is 0)
+                candidates.Add(CoreData.PowerShell5);
             return candidates;
         }
 
-        protected override void _loadManagerExecutableFile(out bool found, out string path, out string callArguments)
+        protected override void _loadManagerExecutableFile(
+            out bool found,
+            out string path,
+            out string callArguments
+        )
         {
             var (_found, _path) = GetExecutableFile();
             found = _found;
@@ -144,11 +148,56 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true,
-                    StandardOutputEncoding = Encoding.UTF8
-                }
+                    StandardOutputEncoding = Encoding.UTF8,
+                },
             };
             process.Start();
             version = process.StandardOutput.ReadToEnd().Trim();
+        }
+
+        internal static IReadOnlyList<Package> ParseInstalledPackages(
+            IEnumerable<string> outputLines,
+            PowerShell manager
+        )
+        {
+            List<Package> packages = [];
+            bool dashesPassed = false;
+
+            foreach (string rawLine in outputLines)
+            {
+                if (!dashesPassed)
+                {
+                    if (rawLine.Contains("-----"))
+                    {
+                        dashesPassed = true;
+                    }
+
+                    continue;
+                }
+
+                string[] elements = Regex.Replace(rawLine, " {2,}", " ").Split(' ');
+                if (elements.Length < 3)
+                {
+                    continue;
+                }
+
+                for (int i = 0; i < elements.Length; i++)
+                {
+                    elements[i] = elements[i].Trim();
+                }
+
+                packages.Add(
+                    new Package(
+                        CoreTools.FormatAsName(elements[1]),
+                        elements[1],
+                        elements[0],
+                        manager.SourcesHelper.Factory.GetSourceOrDefault(elements[2]),
+                        manager
+                    )
+                );
+            }
+
+            return packages;
         }
     }
 }

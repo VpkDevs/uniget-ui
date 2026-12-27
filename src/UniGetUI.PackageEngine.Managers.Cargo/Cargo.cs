@@ -5,42 +5,57 @@ using UniGetUI.Core.Classes;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.Tools;
-using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.Interface.Enums;
+using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Classes.Manager.Classes;
 using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
 using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.ManagerClasses.Classes;
 using UniGetUI.PackageEngine.ManagerClasses.Manager;
 using UniGetUI.PackageEngine.PackageClasses;
-using UniGetUI.PackageEngine.ManagerClasses.Classes;
 
 namespace UniGetUI.PackageEngine.Managers.CargoManager;
 
 public partial class Cargo : PackageManager
 {
-    [GeneratedRegex(@"(\w+)\s=\s""(\d+\.\d+\.\d+)""\s*#\s(.*)")]
+    [GeneratedRegex(@"([\w-]+)\s=\s""(\d+\.\d+\.\d+)""\s*#\s(.*)")]
     private static partial Regex SearchLineRegex();
 
     [GeneratedRegex(@"(.+)v(\d+\.\d+\.\d+)\s*v(\d+\.\d+\.\d+)\s*(Yes|No)")]
     private static partial Regex UpdateLineRegex();
 
+    // Matches "ripgrep v15.1.0:" lines from `cargo install --list`
+    [GeneratedRegex(@"^([\w-]+)\s+v(\d+\.\d+\.\d+):")]
+    private static partial Regex InstallListLineRegex();
+
     public Cargo()
     {
-        Dependencies = [
+        string cargoCommand = OperatingSystem.IsWindows() ? "cargo.exe" : "cargo";
+        string cargoUpdateBinary = OperatingSystem.IsWindows()
+            ? "cargo-install-update.exe"
+            : "cargo-install-update";
+        string cargoBinstallBinary = OperatingSystem.IsWindows()
+            ? "cargo-binstall.exe"
+            : "cargo-binstall";
+
+        Dependencies =
+        [
             // cargo-update is required to check for installed and upgradable packages
             new ManagerDependency(
                 "cargo-update",
-                CoreData.PowerShell5,
-                "-ExecutionPolicy Bypass -NoLogo -NoProfile -Command \"& {cargo install cargo-update; if ($error.count -ne 0){pause}}\"",
+                cargoCommand,
+                "install cargo-update",
                 "cargo install cargo-update",
-                async () => (await CoreTools.WhichAsync("cargo-install-update.exe")).Item1),
+                async () => (await CoreTools.WhichAsync(cargoUpdateBinary)).Item1
+            ),
             // Cargo-binstall is required to install and update cargo binaries
             new ManagerDependency(
                 "cargo-binstall",
-                CoreData.PowerShell5,
-                "-ExecutionPolicy Bypass -NoLogo -NoProfile -Command \"& {Set-ExecutionPolicy Unrestricted -Scope Process; iex (iwr \\\"https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.ps1\\\").Content; if ($error.count -ne 0){pause}}\"",
-                "Set-ExecutionPolicy Unrestricted -Scope Process; iex (iwr \"https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.ps1\").Content",
-                async () => (await CoreTools.WhichAsync("cargo-binstall.exe")).Item1)
+                cargoCommand,
+                "install cargo-binstall",
+                "cargo install cargo-binstall",
+                async () => (await CoreTools.WhichAsync(cargoBinstallBinary)).Item1
+            ),
         ];
 
         Capabilities = new ManagerCapabilities
@@ -51,15 +66,19 @@ public partial class Cargo : PackageManager
             SupportsCustomLocations = true,
             CanDownloadInstaller = true,
             SupportsProxy = ProxySupport.Partially,
-            SupportsProxyAuth = true
+            SupportsProxyAuth = true,
+            KnowsPackageReleaseDate = PackageReleaseDateSupport.Yes,
         };
 
         var cratesIo = new ManagerSource(this, "crates.io", new Uri("https://index.crates.io/"));
 
         Properties = new ManagerProperties
         {
+            Id = "cargo",
             Name = "Cargo",
-            Description = CoreTools.Translate("The Rust package manager.<br>Contains: <b>Rust libraries and programs written in Rust</b>"),
+            Description = CoreTools.Translate(
+                "The Rust package manager.<br>Contains: <b>Rust libraries and programs written in Rust</b>"
+            ),
             IconId = IconType.Rust,
             ColorIconId = "cargo_color",
             ExecutableFriendlyName = "cargo.exe",
@@ -67,7 +86,7 @@ public partial class Cargo : PackageManager
             UninstallVerb = "uninstall",
             UpdateVerb = "binstall",
             DefaultSource = cratesIo,
-            KnownSources = [cratesIo]
+            KnownSources = [cratesIo],
         };
 
         DetailsHelper = new CargoPkgDetailsHelper(this);
@@ -90,7 +109,9 @@ public partial class Cargo : PackageManager
             {
                 var id = match.Groups[1].Value;
                 var version = match.Groups[2].Value;
-                Packages.Add(new Package(CoreTools.FormatAsName(id), id, version, DefaultSource, this));
+                Packages.Add(
+                    new Package(CoreTools.FormatAsName(id), id, version, DefaultSource, this)
+                );
             }
         }
 
@@ -106,20 +127,26 @@ public partial class Cargo : PackageManager
             var package = Packages[i];
             try
             {
-                var versionInfo = CratesIOClient.GetManifestVersion(package.Id, package.VersionString);
+                var versionInfo = CratesIOClient.GetManifestVersion(
+                    package.Id,
+                    package.VersionString
+                );
                 if (versionInfo.bin_names?.Length > 0)
-                {
                     BinPackages.Add(package);
-                }
             }
             catch (Exception ex)
             {
-                logger.AddToStdErr($"{ex.Message}");
+                // On API failure, include the package rather than silently drop it
+                logger.AddToStdErr($"bin_names check failed for {package.Id}: {ex.Message}");
+                BinPackages.Add(package);
             }
 
-            if (i + 1 == Packages.Count) break;
-            // Crates.io api requests that we send no more than one request per second
-            Task.Delay(Math.Max(0, 1000 - (int)((DateTime.Now - startTime).TotalMilliseconds))).GetAwaiter().GetResult();
+            if (i + 1 == Packages.Count)
+                break;
+            // Crates.io requires no more than one request per second
+            Task.Delay(Math.Max(0, 1000 - (int)(DateTime.Now - startTime).TotalMilliseconds))
+                .GetAwaiter()
+                .GetResult();
         }
 
         logger.Close(p.ExitCode);
@@ -137,10 +164,17 @@ public partial class Cargo : PackageManager
         return GetPackages(LoggableTaskType.ListInstalledPackages);
     }
 
-    public override IReadOnlyList<string> FindCandidateExecutableFiles()
-        => CoreTools.WhichMultiple("cargo.exe");
+    public readonly bool HasBinstall =
+        CoreTools.Which(OperatingSystem.IsWindows() ? "cargo-binstall.exe" : "cargo-binstall").Item1;
 
-    protected override void _loadManagerExecutableFile(out bool found, out string path, out string callArguments)
+    public override IReadOnlyList<string> FindCandidateExecutableFiles() =>
+        CoreTools.WhichMultiple(OperatingSystem.IsWindows() ? "cargo.exe" : "cargo");
+
+    protected override void _loadManagerExecutableFile(
+        out bool found,
+        out string path,
+        out string callArguments
+    )
     {
         var (_found, _executablePath) = GetExecutableFile();
         found = _found;
@@ -154,13 +188,17 @@ public partial class Cargo : PackageManager
         p.Start();
         version = p.StandardOutput.ReadToEnd().Trim();
         string error = p.StandardError.ReadToEnd();
-        if (!string.IsNullOrEmpty(error)) Logger.Error("cargo version error: " + error);
+        if (!string.IsNullOrEmpty(error))
+            Logger.Error("cargo version error: " + error);
     }
+
+    public void InvalidateInstalledCache() =>
+        TaskRecycler<List<Match>>.RemoveFromCache(GetInstalledCommandOutput);
 
     private IReadOnlyList<Package> GetPackages(LoggableTaskType taskType)
     {
         List<Package> Packages = [];
-        foreach(var match in TaskRecycler<List<Match>>.RunOrAttach(GetInstalledCommandOutput, 15))
+        foreach (var match in TaskRecycler<List<Match>>.RunOrAttach(GetInstalledCommandOutput, 15))
         {
             var id = match.Groups[1]?.Value?.Trim() ?? "";
             var name = CoreTools.FormatAsName(id);
@@ -188,13 +226,35 @@ public partial class Cargo : PackageManager
             logger.AddToStdOut(line);
             var match = UpdateLineRegex().Match(line);
             if (match.Success)
-            {
                 output.Add(match);
-            }
         }
         logger.AddToStdErr(p.StandardError.ReadToEnd());
         p.WaitForExit();
         logger.Close(p.ExitCode);
+
+        if (output.Count > 0)
+            return output;
+
+        // Fallback: cargo-update is not installed, use the built-in `cargo install --list`.
+        // No latest-version info is available, so updates won't be detected, but the installed
+        // packages list will be populated correctly.
+        using Process fallback = GetProcess(Status.ExecutablePath, "install --list");
+        IProcessTaskLogger fallbackLogger = TaskLogger.CreateNew(LoggableTaskType.OtherTask, fallback);
+        fallbackLogger.AddToStdOut("Falling back to `cargo install --list` (cargo-update not available)");
+        fallback.Start();
+        while ((line = fallback.StandardOutput.ReadLine()) is not null)
+        {
+            fallbackLogger.AddToStdOut(line);
+            var m = InstallListLineRegex().Match(line);
+            if (!m.Success) continue;
+            // Synthesise a match compatible with UpdateLineRegex (same installed and latest version → no update)
+            var fake = UpdateLineRegex().Match($"{m.Groups[1].Value} v{m.Groups[2].Value} v{m.Groups[2].Value} No");
+            if (fake.Success)
+                output.Add(fake);
+        }
+        fallbackLogger.AddToStdErr(fallback.StandardError.ReadToEnd());
+        fallback.WaitForExit();
+        fallbackLogger.Close(fallback.ExitCode);
         return output;
     }
 
@@ -212,7 +272,7 @@ public partial class Cargo : PackageManager
                 CreateNoWindow = true,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
-            }
+            },
         };
     }
 }

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using UniGetUI.Core.Language;
+using UniGetUI.PackageEngine.Enums;
 
 namespace UniGetUI.Core.Tools.Tests
 {
@@ -10,8 +11,8 @@ namespace UniGetUI.Core.Tools.Tests
         [InlineData(" ", false)]
         [InlineData("", false)]
         [InlineData("@@", false)]
-        [InlineData("0 packages found", true)]
-        [InlineData("Add packages or open an existing bundle", true)]
+        [InlineData("No packages were found", true)]
+        [InlineData("Add packages or open an existing package bundle", true)]
         public void TranslateFunctionTester(string textEntry, bool TranslationExists)
         {
             LanguageEngine langEngine = new("fr");
@@ -32,9 +33,28 @@ namespace UniGetUI.Core.Tools.Tests
         }
 
         [Fact]
+        public void TestStaticallyLoadedLanguages()
+        {
+            CoreTools.ReloadLanguageEngineInstance("ca");
+
+            Assert.Equal("Usuari | Local", CommonTranslations.ScopeNames[PackageScope.Local]);
+            Assert.Equal("Màquina | Global", CommonTranslations.ScopeNames[PackageScope.Global]);
+
+            Assert.Equal(
+                PackageScope.Global,
+                CommonTranslations.InvertedScopeNames["Màquina | Global"]
+            );
+            Assert.Equal(
+                PackageScope.Local,
+                CommonTranslations.InvertedScopeNames["Usuari | Local"]
+            );
+        }
+
+        [Fact]
         public async Task TestWhichFunctionForExistingFile()
         {
-            Tuple<bool, string> result = await CoreTools.WhichAsync("cmd.exe");
+            string existingCommand = OperatingSystem.IsWindows() ? "cmd.exe" : "sh";
+            Tuple<bool, string> result = await CoreTools.WhichAsync(existingCommand);
             Assert.True(result.Item1);
             Assert.True(File.Exists(result.Item2));
         }
@@ -42,7 +62,9 @@ namespace UniGetUI.Core.Tools.Tests
         [Fact]
         public async Task TestWhichFunctionForNonExistingFile()
         {
-            Tuple<bool, string> result = await CoreTools.WhichAsync("nonexistentfile.exe");
+            Tuple<bool, string> result = await CoreTools.WhichAsync(
+                "nonexistentfile-does-not-exist"
+            );
             Assert.False(result.Item1);
             Assert.Equal("", result.Item2);
         }
@@ -50,6 +72,9 @@ namespace UniGetUI.Core.Tools.Tests
         [Fact]
         public async Task LaunchBatchFileRejectsNonBatchFiles()
         {
+            if (!OperatingSystem.IsWindows())
+                return; // .bat/.cmd validation only applies on Windows
+
             string path = Path.GetTempFileName();
             try
             {
@@ -64,8 +89,169 @@ namespace UniGetUI.Core.Tools.Tests
         [Fact]
         public async Task LaunchBatchFileRejectsMissingBatchFiles()
         {
+            if (!OperatingSystem.IsWindows())
+                return; // .bat/.cmd validation only applies on Windows
+
             string path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.cmd");
             await Assert.ThrowsAsync<FileNotFoundException>(() => CoreTools.LaunchBatchFile(path));
+        }
+
+        [Fact]
+        public void TestWhichFunctionForDirectPath()
+        {
+            string tempDirectory = CreateTemporaryDirectory();
+            string commandPath = Path.Combine(
+                tempDirectory,
+                OperatingSystem.IsWindows() ? "unigetui-direct-path-test.cmd" : "unigetui-direct-path-test"
+            );
+
+            try
+            {
+                CreateCommandFile(commandPath);
+
+                Tuple<bool, string> result = CoreTools.Which(commandPath);
+
+                Assert.True(result.Item1);
+                Assert.Equal(commandPath, result.Item2);
+            }
+            finally
+            {
+                Directory.Delete(tempDirectory, true);
+            }
+        }
+
+        [Fact]
+        public void TestWhichMultipleRespectsProcessPathOrder()
+        {
+            string tempDirectory1 = CreateTemporaryDirectory();
+            string tempDirectory2 = CreateTemporaryDirectory();
+            string commandName = OperatingSystem.IsWindows()
+                ? "unigetui-path-order-test.exe"
+                : "unigetui-path-order-test";
+            string commandPath1 = Path.Combine(tempDirectory1, commandName);
+            string commandPath2 = Path.Combine(tempDirectory2, commandName);
+            string? oldPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Process);
+
+            try
+            {
+                CreateCommandFile(commandPath1);
+                CreateCommandFile(commandPath2);
+                Environment.SetEnvironmentVariable(
+                    "PATH",
+                    string.Join(Path.PathSeparator, tempDirectory1, tempDirectory2),
+                    EnvironmentVariableTarget.Process
+                );
+
+                List<string> result = CoreTools.WhichMultiple(commandName);
+
+                Assert.Equal([commandPath1, commandPath2], result);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(
+                    "PATH",
+                    oldPath,
+                    EnvironmentVariableTarget.Process
+                );
+                Directory.Delete(tempDirectory1, true);
+                Directory.Delete(tempDirectory2, true);
+            }
+        }
+
+        [Fact]
+        public void TestWhichFunctionResolvesPathextOnWindows()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            string tempDirectory = CreateTemporaryDirectory();
+            string commandPath = Path.Combine(tempDirectory, "unigetui-pathext-test.exe");
+            string? oldPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Process);
+            string? oldPathExt = Environment.GetEnvironmentVariable(
+                "PATHEXT",
+                EnvironmentVariableTarget.Process
+            );
+
+            try
+            {
+                CreateCommandFile(commandPath);
+                Environment.SetEnvironmentVariable(
+                    "PATH",
+                    tempDirectory,
+                    EnvironmentVariableTarget.Process
+                );
+                Environment.SetEnvironmentVariable(
+                    "PATHEXT",
+                    ".EXE;.CMD",
+                    EnvironmentVariableTarget.Process
+                );
+
+                Tuple<bool, string> result = CoreTools.Which("unigetui-pathext-test");
+
+                Assert.True(result.Item1);
+                Assert.Equal(commandPath, result.Item2, StringComparer.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(
+                    "PATH",
+                    oldPath,
+                    EnvironmentVariableTarget.Process
+                );
+                Environment.SetEnvironmentVariable(
+                    "PATHEXT",
+                    oldPathExt,
+                    EnvironmentVariableTarget.Process
+                );
+                Directory.Delete(tempDirectory, true);
+            }
+        }
+
+        [Fact]
+        public void TestWhichFunctionRequiresExecutableBitOnUnix()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            string tempDirectory = CreateTemporaryDirectory();
+            string commandName = "unigetui-unix-executable-bit-test";
+            string commandPath = Path.Combine(tempDirectory, commandName);
+            string? oldPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Process);
+
+            try
+            {
+                File.WriteAllText(commandPath, string.Empty);
+                File.SetUnixFileMode(
+                    commandPath,
+                    UnixFileMode.UserRead
+                        | UnixFileMode.UserWrite
+                        | UnixFileMode.GroupRead
+                        | UnixFileMode.OtherRead
+                );
+                Environment.SetEnvironmentVariable(
+                    "PATH",
+                    tempDirectory,
+                    EnvironmentVariableTarget.Process
+                );
+
+                Tuple<bool, string> result = CoreTools.Which(commandName);
+
+                Assert.False(result.Item1);
+                Assert.Equal("", result.Item2);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(
+                    "PATH",
+                    oldPath,
+                    EnvironmentVariableTarget.Process
+                );
+                Directory.Delete(tempDirectory, true);
+            }
         }
 
         [Theory]
@@ -126,8 +312,11 @@ namespace UniGetUI.Core.Tools.Tests
 
         [Theory]
         [InlineData("", 0)]
-        [InlineData("https://invalid.url.com/this/is/an/invalid.php?file=to_test&if=the&code_returns=zero", 0)]
-        [InlineData("https://marticliment.com/resources/unigetui.png", 19788)]
+        [InlineData(
+            "https://invalid.url.com/this/is/an/invalid.php?file=to_test&if=the&code_returns=zero",
+            0
+        )]
+        [InlineData("https://raw.githubusercontent.com/Devolutions/UniGetUI/main/src/UniGetUI.Core.IconEngine.Tests/TestData/unigetui.png", 19788)]
         public async Task TestFileSizeLoader(string uri, long expectedSize)
         {
             long size = await CoreTools.GetFileSizeAsLongAsync(uri != "" ? new Uri(uri) : null);
@@ -138,14 +327,14 @@ namespace UniGetUI.Core.Tools.Tests
         [InlineData("1000.0", 1000, 0, 0, 0)]
         [InlineData("2.4", 2, 4, 0, 0)]
         [InlineData("33a.12-beta5", 33, 12, 5, 0)]
-        [InlineData("0", 0,0,0,0)]
-        [InlineData("", 0,0,0,0)]
-        [InlineData("dfgfdsgdfg", 0,0,0,0)]
-        [InlineData("-12", 12,0,0,0)]
-        [InlineData("4.0.0.1.0", 4,0,0,10)]
-        [InlineData("4.0.0.1.05", 4,0,0,105)]
+        [InlineData("0", 0, 0, 0, 0)]
+        [InlineData("", 0, 0, 0, 0)]
+        [InlineData("dfgfdsgdfg", 0, 0, 0, 0)]
+        [InlineData("-12", 12, 0, 0, 0)]
+        [InlineData("4.0.0.1.0", 4, 0, 0, 10)]
+        [InlineData("4.0.0.1.05", 4, 0, 0, 105)]
         [InlineData("2024.30.04.1223", 2024, 30, 4, 1223)]
-        [InlineData("0.0", 0,0,0,0)]
+        [InlineData("0.0", 0, 0, 0, 0)]
         public void TestGetVersionStringAsFloat(string version, int i1, int i2, int i3, int i4)
         {
             CoreTools.Version v = CoreTools.VersionStringToStruct(version);
@@ -153,6 +342,26 @@ namespace UniGetUI.Core.Tools.Tests
             Assert.Equal(i2, v.Minor);
             Assert.Equal(i3, v.Patch);
             Assert.Equal(i4, v.Remainder);
+        }
+
+        [Fact]
+        public void TestGetVersionStringAsFloat_WithNonNumericVersion_ReturnsNull()
+        {
+            CoreTools.Version v = CoreTools.VersionStringToStruct("10c8e557");
+            Assert.Equal(CoreTools.Version.Null, v);
+        }
+
+        [Theory]
+        [InlineData("2026.1.0", "2026.1.0")]
+        [InlineData("2026.1.0.0", "2026.1.0")]
+        [InlineData("2026.1.0.5", "2026.1.0")]
+        [InlineData("2026.1", "2026.1")]
+        public void TestNormalizeVersionForComparison(string rawVersion, string expected)
+        {
+            var version = System.Version.Parse(rawVersion);
+            var normalized = CoreTools.NormalizeVersionForComparison(version);
+
+            Assert.Equal(System.Version.Parse(expected), normalized);
         }
 
         [Theory]
@@ -204,12 +413,14 @@ namespace UniGetUI.Core.Tools.Tests
         }
 
         [Fact]
-        public void TestEnvVariableYuxtaposition()
+        public void TestEnvVariableJuxtaposition()
         {
             const string ENV = "PATH";
 
-            var oldpath = Environment.GetEnvironmentVariable(ENV, EnvironmentVariableTarget.Machine) + ";" +
-                          Environment.GetEnvironmentVariable(ENV, EnvironmentVariableTarget.User);
+            var oldpath =
+                Environment.GetEnvironmentVariable(ENV, EnvironmentVariableTarget.Machine)
+                + ";"
+                + Environment.GetEnvironmentVariable(ENV, EnvironmentVariableTarget.User);
 
             ProcessStartInfo info = CoreTools.UpdateEnvironmentVariables();
             info.Environment.TryGetValue(ENV, out string? result);
@@ -221,7 +432,12 @@ namespace UniGetUI.Core.Tools.Tests
         [InlineData(20, 37, null, "[#######.............] 37%")]
         [InlineData(10, 0, "", "[..........] 0% ()")]
         [InlineData(10, 100, "3/3", "[##########] 100% (3/3)")]
-        public void TestTextProgressbarGenerator(int length, int progress, string? extra, string? expected)
+        public void TestTextProgressbarGenerator(
+            int length,
+            int progress,
+            string? extra,
+            string? expected
+        )
         {
             Assert.Equal(CoreTools.TextProgressGenerator(length, progress, extra), expected);
         }
@@ -229,13 +445,39 @@ namespace UniGetUI.Core.Tools.Tests
         [Theory]
         [InlineData(0, 1, "0 Bytes")]
         [InlineData(10, 1, "10 Bytes")]
-        [InlineData(1024*34, 0, "34 KB")]
+        [InlineData(1024 * 34, 0, "34 KB")]
         [InlineData(65322450, 3, "62.296 MB")]
         [InlineData(65322450000, 3, "60.836 GB")]
         [InlineData(65322450000000, 3, "59.410 TB")]
         public void TestFormatSize(long size, int decPlaces, string expected)
         {
             Assert.Equal(CoreTools.FormatAsSize(size, decPlaces).Replace(',', '.'), expected);
+        }
+
+        private static string CreateTemporaryDirectory()
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"UniGetUI-ToolsTests-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(path);
+            return path;
+        }
+
+        private static void CreateCommandFile(string path)
+        {
+            File.WriteAllText(path, string.Empty);
+
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(
+                    path,
+                    UnixFileMode.UserRead
+                        | UnixFileMode.UserWrite
+                        | UnixFileMode.UserExecute
+                        | UnixFileMode.GroupRead
+                        | UnixFileMode.GroupExecute
+                        | UnixFileMode.OtherRead
+                        | UnixFileMode.OtherExecute
+                );
+            }
         }
     }
 }

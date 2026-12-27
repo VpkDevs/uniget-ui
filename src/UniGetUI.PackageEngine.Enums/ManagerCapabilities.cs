@@ -7,13 +7,20 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
         Yes,
     }
 
+    public enum PackageReleaseDateSupport
+    {
+        No,
+        Partial,
+        Yes,
+    }
+
     public struct SourceCapabilities
     {
         public bool KnowsUpdateDate { get; set; } = false;
         public bool KnowsPackageCount { get; set; } = false;
         public bool MustBeInstalledAsAdmin { get; set; } = false;
-        public SourceCapabilities()
-        { }
+
+        public SourceCapabilities() { }
     }
 
     public struct ManagerCapabilities
@@ -37,7 +44,9 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
         public bool SupportsCustomPackageScreenshots = false;
         public ProxySupport SupportsProxy = ProxySupport.No;
         public bool SupportsProxyAuth = false;
+        public PackageReleaseDateSupport KnowsPackageReleaseDate = PackageReleaseDateSupport.No;
         public SourceCapabilities Sources { get; set; }
+
         public ManagerCapabilities()
         {
             Sources = new SourceCapabilities();

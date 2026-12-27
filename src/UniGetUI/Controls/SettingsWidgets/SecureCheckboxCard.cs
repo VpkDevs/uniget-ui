@@ -53,7 +53,13 @@ namespace UniGetUI.Interface.Widgets
 
         public string Text
         {
-            set => _textblock.Text = CoreTools.Translate(value);
+            set
+            {
+                _textblock.Text = CoreTools.Translate(value);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, _textblock.Text);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetLocalizedControlType(this, "grouping");
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_checkbox, _textblock.Text);
+            }
         }
 
         public string WarningText
@@ -69,22 +75,29 @@ namespace UniGetUI.Interface.Widgets
         {
             _checkbox = new ToggleSwitch()
             {
-                Margin = new Thickness(0, 0, 8, 0)
+                Margin = new Thickness(0, 0, 8, 0),
+                OnContent = new TextBlock() { Text = CoreTools.Translate("Enabled") },
+                OffContent = new TextBlock() { Text = CoreTools.Translate("Disabled") },
             };
 
-            _loading = new ProgressRing() { IsIndeterminate = true, Visibility = Visibility.Collapsed};
+            _loading = new ProgressRing()
+            {
+                IsIndeterminate = true,
+                Visibility = Visibility.Collapsed,
+            };
             _textblock = new TextBlock()
             {
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 0, 0),
-                TextWrapping = TextWrapping.Wrap
+                TextWrapping = TextWrapping.Wrap,
             };
             _warningBlock = new TextBlock()
             {
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 0, 0),
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = (SolidColorBrush)Application.Current.Resources["SystemControlErrorTextForegroundBrush"],
+                Foreground = (SolidColorBrush)
+                    Application.Current.Resources["SystemControlErrorTextForegroundBrush"],
                 FontSize = 12,
                 Visibility = Visibility.Collapsed,
             };
@@ -100,12 +113,19 @@ namespace UniGetUI.Interface.Widgets
             {
                 Spacing = 4,
                 Orientation = Orientation.Vertical,
-                Children = { _textblock, _warningBlock }
+                Children = { _textblock, _warningBlock },
             };
 
             _checkbox.HorizontalAlignment = HorizontalAlignment.Stretch;
             _checkbox.Toggled += (s, e) => _ = _checkbox_Toggled();
+
+            Loaded += (s, e) =>
+            {
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, _textblock.Text);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetLocalizedControlType(this, "grouping");
+            };
         }
+
         protected virtual async Task _checkbox_Toggled()
         {
             try
@@ -115,7 +135,10 @@ namespace UniGetUI.Interface.Widgets
 
                 _loading.Visibility = Visibility.Visible;
                 _checkbox.IsEnabled = false;
-                await SecureSettings.TrySet(setting_name, _checkbox.IsOn ^ IS_INVERTED ^ ForceInversion);
+                await SecureSettings.TrySet(
+                    setting_name,
+                    _checkbox.IsOn ^ IS_INVERTED ^ ForceInversion
+                );
                 StateChanged?.Invoke(this, EventArgs.Empty);
                 _textblock.Opacity = _checkbox.IsOn ? 1 : 0.7;
                 _checkbox.IsOn = SecureSettings.Get(setting_name) ^ IS_INVERTED ^ ForceInversion;
